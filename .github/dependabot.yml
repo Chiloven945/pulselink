@@ -1,0 +1,14 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /pulselink-rs
+    schedule:
+      interval: daily
+  - package-ecosystem: gradle
+    directory: /pulselink4j
+    schedule:
+      interval: daily
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
