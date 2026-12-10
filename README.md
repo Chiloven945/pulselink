@@ -11,6 +11,7 @@
 |---------------------------------|---------------------------------------|--------------------------------|
 | [`pulselink-rs`](pulselink-rs/) | Rust                                  | `0.1.0` published on crates.io |
 | [`pulselink4j`](pulselink4j/)   | Kotlin/JVM + optional Java extension  | J0-J9 complete                 |
+| [`pulselink.zig`](pulselink.zig/) | Zig                                 | 0.1 implementation              |
 | [`spec/`](spec/)                | Protocol specification + test vectors | Shared source of truth         |
 
 ## Repository layout
@@ -19,6 +20,7 @@
 pulselink/
 ├── pulselink-rs/        Rust workspace and crates
 ├── pulselink4j/         Gradle Kotlin/JVM workspace
+├── pulselink.zig/       Zig workspace
 ├── spec/                Protocol summaries and cross-language test vectors
 ├── docs/                Language-neutral documentation
 └── .github/workflows/   Rust and JVM CI

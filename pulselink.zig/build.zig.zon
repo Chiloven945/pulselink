@@ -1,0 +1,26 @@
+.{
+    .name = .pulselink_zig,
+    .version = "0.1.0",
+    .fingerprint = 0xb0ba70beef90743a,
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        .zig_ble = .{
+            .url = "https://github.com/AritoUser/Zig-BLE/archive/refs/tags/v2.0.0-rc.1.tar.gz",
+            .hash = "zig_ble-2.0.0-rc.1-cuRLgvPwIwAij3UjjgRWy23enfP-7ek7B8WkUJQ6MWgJ",
+        },
+        .websocket = .{
+            .url = "https://github.com/karlseguin/websocket.zig/archive/6f922949fc8c4a4ee185bf912fc5a3f290aa233e.tar.gz",
+            .hash = "websocket-0.1.0-ZPISdZZGBQAPY-B3qX6IvKWfBtC8cFdrR4qOL4SxZbvg",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "examples",
+        "scripts",
+        "README.md",
+        "THIRD_PARTY_NOTICES.md",
+        "docs",
+    },
+}

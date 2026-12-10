@@ -1,0 +1,58 @@
+name: Zig CI
+
+on:
+  push:
+    paths:
+      - "pulselink.zig/**"
+      - "spec/**"
+      - ".github/workflows/zig-ci.yml"
+  pull_request:
+    paths:
+      - "pulselink.zig/**"
+      - "spec/**"
+      - ".github/workflows/zig-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Zig ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: pulselink.zig
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Cache Zig
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/zig
+            pulselink.zig/.zig-cache
+          key: zig-${{ runner.os }}-0.17.1-${{ hashFiles('pulselink.zig/build.zig.zon') }}
+      - name: Format
+        run: zig fmt --check build.zig src examples
+      - name: Boundaries
+        run: ./scripts/check-boundaries.sh
+      - name: Test
+        run: zig build test --summary all
+      - name: Check
+        run: zig build check
+      - name: WebSocket smoke
+        if: runner.os == 'Linux'
+        run: zig build ws-smoke
+      - name: Cross compile Windows
+        if: runner.os == 'Linux'
+        run: zig build check -Dtarget=x86_64-windows
+      - name: Cross compile macOS
+        if: runner.os == 'Linux'
+        run: zig build check -Dtarget=aarch64-macos
+
