@@ -76,6 +76,13 @@ pub fn main(init: std.process.Init) !void {
 `Backend` is blocking at the transport boundary. The runtime runs its own
 `std.Io` actor and does not expose Zig-BLE types.
 
+## WebSocket API notes
+
+`AppClient` is a reference-counted handle: call `deinit(io)` when done. Device
+cache reads return owned `DeviceSnapshot` values and must also be deinitialized.
+These rules keep cached slices and detached app handles alive independently of
+the socket read loop.
+
 ## Verification
 
 See [`docs/verification.md`](docs/verification.md). The real-device Coyote V3 ACK/playback record is

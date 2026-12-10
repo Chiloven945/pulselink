@@ -18,6 +18,7 @@ const Handler = struct {
     }
 
     pub fn clientMessage(self: *Handler, data: []u8) !void {
+        if (std.mem.indexOf(u8, data, "\"t\":\"req\"") == null) return error.InvalidRequest;
         const req_id = extract(data, "\"reqId\":\"") orelse return;
         const method = extract(data, "\"m\":\"") orelse return;
 
@@ -85,10 +86,12 @@ pub fn main(init: std.process.Init) !void {
     defer socket.deinit(io);
 
     const app_client = try socket.waitForClient(io, .fromSeconds(2));
+    defer app_client.deinit(io);
     var devices = try app_client.requestDevices(io, allocator, .fromSeconds(2));
     defer devices.deinit();
-    const cached = app_client.devices(io);
-    std.debug.print("target={s} devices={d} cached={d}\n", .{ socket.targetId(), devices.items.len, cached.len });
+    var cached = try app_client.devices(io, allocator);
+    defer cached.deinit();
+    std.debug.print("target={s} devices={d} cached={d}\n", .{ socket.targetId(), devices.items.len, cached.items.len });
 
     const operate = protocol.socket.v4.DeviceOperate{
         .slot_id = "slot-a",

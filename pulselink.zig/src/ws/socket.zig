@@ -29,6 +29,7 @@ const App = struct {
     pending_mutex: Io.Mutex = .init,
     pending: std.ArrayList(*Pending) = .empty,
     events: util.EventBus(WsEvent),
+    detached: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     cache_mutex: Io.Mutex = .init,
     cache_arena: *std.heap.ArenaAllocator,
     cached: []protocol.socket.v4.RemoteDevice = &.{},
@@ -48,6 +49,7 @@ const App = struct {
     }
 
     fn deinit(self: *App, io: Io) void {
+        self.failAll(io);
         self.pending_mutex.lockUncancelable(io);
         for (self.pending.items) |pending| self.freePending(pending);
         self.pending.deinit(self.allocator);
@@ -111,10 +113,42 @@ const App = struct {
         self.pending_mutex.unlock(io);
     }
 
-    fn snapshotDevices(self: *App, io: Io) []const protocol.socket.v4.RemoteDevice {
+    fn snapshotDevices(self: *App, io: Io, allocator: std.mem.Allocator) WsError!DeviceSnapshot {
+        const arena = allocator.create(std.heap.ArenaAllocator) catch return error.OutOfMemory;
+        arena.* = .init(allocator);
+        errdefer {
+            arena.deinit();
+            allocator.destroy(arena);
+        }
+        var list: std.ArrayList(protocol.socket.v4.RemoteDevice) = .empty;
+        errdefer list.deinit(arena.allocator());
+
         self.cache_mutex.lockUncancelable(io);
         defer self.cache_mutex.unlock(io);
-        return self.cached;
+        for (self.cached) |device| {
+            const value = deviceToValue(arena.allocator(), device) catch return error.OutOfMemory;
+            list.append(arena.allocator(), protocol.socket.v4.RemoteDevice.fromValue(arena.allocator(), value) catch return error.InvalidParams) catch return error.OutOfMemory;
+        }
+        return .{ .arena = arena, .items = list.toOwnedSlice(arena.allocator()) catch return error.OutOfMemory };
+    }
+
+    fn snapshotDevice(self: *App, io: Io, allocator: std.mem.Allocator, slot_id: []const u8) WsError!?Device {
+        const arena = allocator.create(std.heap.ArenaAllocator) catch return error.OutOfMemory;
+        arena.* = .init(allocator);
+        errdefer {
+            arena.deinit();
+            allocator.destroy(arena);
+        }
+        self.cache_mutex.lockUncancelable(io);
+        defer self.cache_mutex.unlock(io);
+        for (self.cached) |device| {
+            if (!std.mem.eql(u8, device.slot_id, slot_id)) continue;
+            const value = deviceToValue(arena.allocator(), device) catch return error.OutOfMemory;
+            return .{ .arena = arena, .value = protocol.socket.v4.RemoteDevice.fromValue(arena.allocator(), value) catch return error.InvalidParams };
+        }
+        arena.deinit();
+        allocator.destroy(arena);
+        return null;
     }
 
     fn applyPatch(
@@ -133,10 +167,9 @@ const App = struct {
         defer list.deinit(arena.allocator());
 
         self.cache_mutex.lockUncancelable(self.inner.io);
-        const existing = self.cached;
-        self.cache_mutex.unlock(self.inner.io);
+        defer self.cache_mutex.unlock(self.inner.io);
 
-        for (existing) |device| {
+        for (self.cached) |device| {
             var skip = false;
             for (removed) |slot| {
                 if (std.mem.eql(u8, device.slot_id, slot)) {
@@ -154,8 +187,6 @@ const App = struct {
         }
 
         const owned = try list.toOwnedSlice(arena.allocator());
-        self.cache_mutex.lockUncancelable(self.inner.io);
-        defer self.cache_mutex.unlock(self.inner.io);
         self.cache_arena.deinit();
         self.allocator.destroy(self.cache_arena);
         self.cache_arena = arena;
@@ -197,6 +228,8 @@ const Inner = struct {
     apps_mutex: Io.Mutex = .init,
     apps_condition: Io.Condition = .init,
     apps: std.ArrayList(*App) = .empty,
+    retired_apps: std.ArrayList(*App) = .empty,
+    refs: std.atomic.Value(u32) = std.atomic.Value(u32).init(1),
     next_req_id: u64 = 1,
     events: util.EventBus(SocketEvent),
     read_future: ?Io.Future(Io.Cancelable!void) = null,
@@ -224,7 +257,7 @@ const Inner = struct {
         self.target_id = try self.allocator.dupe(u8, target);
         self.state = .waiting_for_peer;
         self.state_condition.broadcast(self.io);
-        self.events.publish(self.io, .{ .target_id = self.target_id.? });
+        self.events.publish(self.io, .{ .target_id = options.EventId.init(self.target_id.?) });
     }
 
     fn registerApp(self: *Inner, client_id: []const u8) !void {
@@ -234,7 +267,7 @@ const Inner = struct {
         try self.apps.append(self.allocator, app);
         if (self.state != .ready) self.state = .ready;
         self.apps_condition.broadcast(self.io);
-        self.events.publish(self.io, .{ .client_attached = app.client_id });
+        self.events.publish(self.io, .{ .client_attached = options.EventId.init(app.client_id) });
     }
 
     fn removeApp(self: *Inner, client_id: []const u8) void {
@@ -243,12 +276,10 @@ const Inner = struct {
         for (self.apps.items, 0..) |app, index| {
             if (std.mem.eql(u8, app.client_id, client_id)) {
                 const removed = self.apps.orderedRemove(index);
-                const id = self.allocator.dupe(u8, removed.client_id) catch null;
-                removed.deinit(self.io);
-                if (id) |copy| {
-                    self.events.publish(self.io, .{ .client_disconnected = copy });
-                    self.allocator.free(copy);
-                }
+                removed.detached.store(true, .release);
+                removed.failAll(self.io);
+                self.retired_apps.append(self.allocator, removed) catch {};
+                self.events.publish(self.io, .{ .client_disconnected = options.EventId.init(removed.client_id) });
                 if (self.apps.items.len == 0 and self.state != .closed) self.state = .waiting_for_peer;
                 self.apps_condition.broadcast(self.io);
                 return;
@@ -288,6 +319,7 @@ const Inner = struct {
             app.failAll(self.io);
             app.events.publish(self.io, .disconnected);
         }
+        for (self.retired_apps.items) |app| app.failAll(self.io);
         self.apps_condition.broadcast(self.io);
         self.apps_mutex.unlock(self.io);
         self.events.publish(self.io, .{ .closed = .{ .code = null, .reason = "" } });
@@ -312,6 +344,30 @@ pub const Devices = struct {
     }
 };
 
+pub const DeviceSnapshot = struct {
+    arena: *std.heap.ArenaAllocator,
+    items: []protocol.socket.v4.RemoteDevice,
+
+    pub fn deinit(self: *DeviceSnapshot) void {
+        const child = self.arena.child_allocator;
+        self.arena.deinit();
+        child.destroy(self.arena);
+        self.* = undefined;
+    }
+};
+
+pub const Device = struct {
+    arena: *std.heap.ArenaAllocator,
+    value: protocol.socket.v4.RemoteDevice,
+
+    pub fn deinit(self: *Device) void {
+        const child = self.arena.child_allocator;
+        self.arena.deinit();
+        child.destroy(self.arena);
+        self.* = undefined;
+    }
+};
+
 pub const OperationResult = struct {
     parsed: std.json.Parsed(std.json.Value),
     value: protocol.socket.v4.DeviceOperateResult,
@@ -325,6 +381,10 @@ pub const AppClient = struct {
     inner: *Inner,
     app: *App,
 
+    pub fn deinit(self: AppClient, io: Io) void {
+        releaseInner(self.inner, io);
+    }
+
     pub fn clientId(self: AppClient) []const u8 {
         return self.app.client_id;
     }
@@ -333,16 +393,12 @@ pub const AppClient = struct {
         return self.app.events.subscribe(io, allocator, capacity);
     }
 
-    pub fn devices(self: AppClient, io: Io) []const protocol.socket.v4.RemoteDevice {
-        return self.app.snapshotDevices(io);
+    pub fn devices(self: AppClient, io: Io, allocator: std.mem.Allocator) WsError!DeviceSnapshot {
+        return self.app.snapshotDevices(io, allocator);
     }
 
-    pub fn device(self: AppClient, io: Io, slot_id: []const u8) ?protocol.socket.v4.RemoteDevice {
-        const list = self.app.snapshotDevices(io);
-        for (list) |entry| {
-            if (std.mem.eql(u8, entry.slot_id, slot_id)) return entry;
-        }
-        return null;
+    pub fn device(self: AppClient, io: Io, allocator: std.mem.Allocator, slot_id: []const u8) WsError!?Device {
+        return self.app.snapshotDevice(io, allocator, slot_id);
     }
 
     pub fn requestDevices(self: AppClient, io: Io, allocator: std.mem.Allocator, timeout: Io.Duration) WsError!Devices {
@@ -417,6 +473,8 @@ pub const AppClient = struct {
         data: ?std.json.Value,
         timeout: Io.Duration,
     ) WsError!std.json.Parsed(std.json.Value) {
+        if (self.app.detached.load(.acquire)) return error.Disconnected;
+        if (self.inner.closed) return error.Closed;
         const req_id = self.inner.nextRequestId(self.app.allocator) catch return error.OutOfMemory;
         errdefer self.app.allocator.free(req_id);
 
@@ -430,24 +488,12 @@ pub const AppClient = struct {
         };
         self.app.pending_mutex.unlock(io);
 
-        const rpc_request = protocol.socket.v4.RpcRequest{
-            .req_id = req_id,
-            .method = method,
-            .data = data,
-        };
-        const request_json = std.json.Stringify.valueAlloc(self.app.allocator, rpc_request, .{}) catch {
+        const out_json = buildRequestFrame(self.app.allocator, self.app.client_id, req_id, method, data) catch |err| {
             self.removeRequest(io, pending);
-            return error.OutOfMemory;
+            return err;
         };
-        defer self.app.allocator.free(request_json);
-
-        var out: std.Io.Writer.Allocating = .init(self.app.allocator);
-        defer out.deinit();
-        out.writer.print("{{\"type\":\"message\",\"clientId\":\"{s}\",\"data\":{s}}}", .{ self.app.client_id, request_json }) catch {
-            self.removeRequest(io, pending);
-            return error.OutOfMemory;
-        };
-        self.inner.send(out.written()) catch |err| {
+        defer self.app.allocator.free(out_json);
+        self.inner.send(out_json) catch |err| {
             self.removeRequest(io, pending);
             return err;
         };
@@ -494,6 +540,55 @@ pub const AppClient = struct {
     }
 };
 
+fn buildRequestFrame(
+    allocator: std.mem.Allocator,
+    client_id: []const u8,
+    req_id: []const u8,
+    method: []const u8,
+    data: ?std.json.Value,
+) WsError![]u8 {
+    var arena = std.heap.ArenaAllocator.init(allocator);
+    defer arena.deinit();
+    const app_message = protocol.socket.v4.AppMessage{ .req = .{
+        .req_id = req_id,
+        .method = method,
+        .data = data,
+    } };
+    const message_json = std.json.Stringify.valueAlloc(arena.allocator(), app_message, .{}) catch return error.OutOfMemory;
+    const message_value = std.json.parseFromSliceLeaky(std.json.Value, arena.allocator(), message_json, .{}) catch return error.InvalidParams;
+    const frame = protocol.socket.v4.RelayFrame{ .message = .{
+        .client_id = client_id,
+        .data = message_value,
+    } };
+    return std.json.Stringify.valueAlloc(allocator, frame, .{}) catch return error.OutOfMemory;
+}
+
+fn destroyInner(inner: *Inner, io: Io) void {
+    inner.client.close(io);
+    if (inner.read_future) |*future| {
+        _ = future.await(io) catch {};
+        inner.read_future = null;
+    }
+    inner.client.deinit();
+    inner.events.deinit(io);
+    inner.apps_mutex.lockUncancelable(io);
+    for (inner.apps.items) |app| app.deinit(io);
+    for (inner.retired_apps.items) |app| app.deinit(io);
+    inner.apps.deinit(inner.allocator);
+    inner.retired_apps.deinit(inner.allocator);
+    inner.apps_mutex.unlock(io);
+    if (inner.target_id) |target| inner.allocator.free(target);
+    inner.allocator.destroy(inner);
+}
+
+fn retainInner(inner: *Inner) void {
+    _ = inner.refs.fetchAdd(1, .monotonic);
+}
+
+fn releaseInner(inner: *Inner, io: Io) void {
+    if (inner.refs.fetchSub(1, .acq_rel) == 1) destroyInner(inner, io);
+}
+
 pub const Socket = struct {
     inner: *Inner,
 
@@ -509,7 +604,8 @@ pub const Socket = struct {
             error.HandshakeFailed => return error.HandshakeFailed,
             else => return error.ConnectFailed,
         };
-        errdefer ws_conn.deinit();
+        var ws_conn_owned = true;
+        errdefer if (ws_conn_owned) ws_conn.deinit();
 
         const inner = allocator.create(Inner) catch return error.OutOfMemory;
         inner.* = .{
@@ -519,6 +615,7 @@ pub const Socket = struct {
             .client = ws_conn,
             .events = util.EventBus(SocketEvent).init(allocator),
         };
+        ws_conn_owned = false;
         inner.read_future = io.async(readLoop, .{inner});
 
         inner.state_mutex.lockUncancelable(io);
@@ -531,10 +628,7 @@ pub const Socket = struct {
         const paired = inner.target_id != null;
         inner.state_mutex.unlock(io);
         if (!paired) {
-            inner.client.close(io);
-            if (inner.read_future) |*future| _ = future.await(io) catch {};
-            inner.events.deinit(io);
-            allocator.destroy(inner);
+            destroyInner(inner, io);
             return error.NotPaired;
         }
         return .{ .inner = inner };
@@ -543,14 +637,11 @@ pub const Socket = struct {
     pub fn deinit(self: *Socket, io: Io) void {
         const inner = self.inner;
         if (!inner.closed) self.shutdown(io) catch {};
-        inner.client.deinit();
-        inner.events.deinit(io);
-        inner.apps_mutex.lockUncancelable(io);
-        for (inner.apps.items) |app| app.deinit(io);
-        inner.apps.deinit(inner.allocator);
-        inner.apps_mutex.unlock(io);
-        if (inner.target_id) |target| inner.allocator.free(target);
-        inner.allocator.destroy(inner);
+        if (inner.read_future) |*future| {
+            _ = future.await(io) catch {};
+            inner.read_future = null;
+        }
+        releaseInner(inner, io);
         self.* = undefined;
     }
 
@@ -588,6 +679,7 @@ pub const Socket = struct {
             inner.apps_mutex.lockUncancelable(io);
             if (inner.apps.items.len != 0) {
                 const app = inner.apps.items[0];
+                retainInner(inner);
                 inner.apps_mutex.unlock(io);
                 return .{ .inner = inner, .app = app };
             }
@@ -602,7 +694,10 @@ pub const Socket = struct {
         const inner = self.inner;
         inner.apps_mutex.lockUncancelable(inner.io);
         defer inner.apps_mutex.unlock(inner.io);
-        if (inner.findApp(client_id)) |app| return .{ .inner = inner, .app = app };
+        if (inner.findApp(client_id)) |app| {
+            retainInner(inner);
+            return .{ .inner = inner, .app = app };
+        }
         return null;
     }
 
@@ -611,7 +706,10 @@ pub const Socket = struct {
         inner.apps_mutex.lockUncancelable(inner.io);
         defer inner.apps_mutex.unlock(inner.io);
         const out = try allocator.alloc(AppClient, inner.apps.items.len);
-        for (inner.apps.items, 0..) |app, index| out[index] = .{ .inner = inner, .app = app };
+        for (inner.apps.items, 0..) |app, index| {
+            retainInner(inner);
+            out[index] = .{ .inner = inner, .app = app };
+        }
         return out;
     }
 };
@@ -726,4 +824,17 @@ fn applyEvent(app: *App, event: protocol.socket.v4.AppEvent, raw: std.json.Value
 fn deviceToValue(allocator: std.mem.Allocator, device: protocol.socket.v4.RemoteDevice) !std.json.Value {
     const text = try std.json.Stringify.valueAlloc(allocator, device, .{});
     return std.json.parseFromSliceLeaky(std.json.Value, allocator, text, .{});
+}
+
+test "request frame contains t and escapes client id" {
+    const text = try buildRequestFrame(std.testing.allocator, "app-\"x", "req-1", "devices.get", null);
+    defer std.testing.allocator.free(text);
+    var parsed = try std.json.parseFromSlice(std.json.Value, std.testing.allocator, text, .{});
+    defer parsed.deinit();
+    const object = parsed.value.object;
+    try std.testing.expectEqualStrings("message", object.get("type").?.string);
+    try std.testing.expectEqualStrings("app-\"x", object.get("clientId").?.string);
+    const data = object.get("data").?.object;
+    try std.testing.expectEqualStrings("req", data.get("t").?.string);
+    try std.testing.expectEqualStrings("devices.get", data.get("m").?.string);
 }

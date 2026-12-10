@@ -7,12 +7,12 @@
 [![docs.rs](https://img.shields.io/docsrs/pulselink)](https://docs.rs/pulselink)
 [![Maven Central](https://img.shields.io/maven-central/v/top.chiloven/pulselink-java?label=Maven%20Central)](https://central.sonatype.com/artifact/top.chiloven/pulselink-java)
 
-| Implementation                  | Language                              | Status                         |
-|---------------------------------|---------------------------------------|--------------------------------|
-| [`pulselink-rs`](pulselink-rs/) | Rust                                  | `0.1.0` published on crates.io |
-| [`pulselink4j`](pulselink4j/)   | Kotlin/JVM + optional Java extension  | J0-J9 complete                 |
-| [`pulselink.zig`](pulselink.zig/) | Zig                                 | 0.1 implementation              |
-| [`spec/`](spec/)                | Protocol specification + test vectors | Shared source of truth         |
+| Implementation                    | Language                              | Status                         |
+|-----------------------------------|---------------------------------------|--------------------------------|
+| [`pulselink-rs`](pulselink-rs/)   | Rust                                  | `0.1.0` published on crates.io |
+| [`pulselink4j`](pulselink4j/)     | Kotlin/JVM + optional Java extension  | J0-J9 complete                 |
+| [`pulselink.zig`](pulselink.zig/) | Zig                                   | 0.1 implementation             |
+| [`spec/`](spec/)                  | Protocol specification + test vectors | Shared source of truth         |
 
 ## Repository layout
 
@@ -59,6 +59,23 @@ cd pulselink4j
 `pulselink4j` uses Kotlin 2.4.21, Gradle 9.9.0, Java 21 bytecode, JSpecify, Kable for BLE, and Ktor
 for WebSocket. The Java extension is optional. See [`pulselink4j/README.md`](pulselink4j/README.md)
 and [`pulselink4j/ROADMAP.md`](pulselink4j/ROADMAP.md).
+
+## Zig
+
+```bash
+cd pulselink.zig
+zig build test
+zig build check
+zig build ble-probe
+zig build ws-smoke
+```
+
+`pulselink.zig` targets Zig 0.17.1. The public facade module is `pulselink`; BLE and WebSocket live
+in `pulselink_ble` and `pulselink_ws`. Linux and Windows BLE are supported, while macOS BLE is
+deferred to a later release. Protocol tests read the canonical vectors from [
+`spec/test-vectors/`](spec/test-vectors/) directly. See [
+`pulselink.zig/README.md`](pulselink.zig/README.md) and
+[`pulselink.zig/docs/verification.md`](pulselink.zig/docs/verification.md).
 
 ## Documentation
 

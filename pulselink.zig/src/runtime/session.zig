@@ -13,6 +13,11 @@ const safety = @import("safety.zig");
 const sequence = @import("sequence.zig");
 const scheduler = @import("scheduler.zig");
 
+const coyote_v3_filter = transport.ScanFilter{
+    .name_prefixes = &.{protocol.coyote.v3.gatt.device_name},
+    .service_uuids = &.{protocol.coyote.v3.gatt.service_control},
+};
+
 pub const RuntimeError = error_mod.RuntimeError;
 pub const Config = config.Config;
 pub const SafetyPolicy = config.SafetyPolicy;
@@ -170,7 +175,7 @@ pub const Session = struct {
             .io = io,
             .config = cfg,
             .backend = backend,
-            .target = .{ .id = device.id, .filter = .{ .name_prefixes = &.{} } },
+            .target = .{ .id = device.id, .filter = coyote_v3_filter },
             .queue = undefined,
             .replies = .{},
             .events = util.EventBus(CoyoteV3Event).init(allocator),
@@ -190,9 +195,10 @@ pub const Session = struct {
         const inner = self.inner;
         if (!inner.closed) {
             inner.queue.putOne(io, .{ .command = .{ .shutdown = .{ .request_id = 0 } } }) catch {};
-            if (inner.actor_future) |*future| {
-                _ = future.await(io) catch {};
-            }
+        }
+        if (inner.actor_future) |*future| {
+            _ = future.await(io) catch {};
+            inner.actor_future = null;
         }
         inner.timer_tasks.cancel(io);
         inner.link_tasks.cancel(io);
@@ -569,12 +575,14 @@ fn commandSetIntensity(inner: *Inner, cmd: anytype) !void {
         complete(inner, cmd.request_id, .{ .err = err });
         return;
     };
-    try queueIntensity(inner, .{
+    if (try queueIntensity(inner, .{
         .request_id = cmd.request_id,
         .channel = cmd.channel,
         .operation = .{ .set = cmd.value },
         .target = cmd.value,
-    });
+    })) {
+        inner.desired.set(cmd.channel, .{ .known = cmd.value });
+    }
 }
 
 fn commandAdjustIntensity(inner: *Inner, cmd: anytype) !void {
@@ -608,24 +616,28 @@ fn commandAdjustIntensity(inner: *Inner, cmd: anytype) !void {
     const operation: protocol.coyote.v3.IntensityOp = if (cmd.delta.isZero())
         .keep
     else if (cmd.delta.value() > 0)
-        .{ .increase = target }
+        .{ .increase = core.Intensity.init(magnitude) catch core.Intensity.max }
     else
-        .{ .decrease = target };
+        .{ .decrease = core.Intensity.init(magnitude) catch core.Intensity.max };
 
-    try queueIntensity(inner, .{
+    if (try queueIntensity(inner, .{
         .request_id = cmd.request_id,
         .channel = cmd.channel,
         .operation = operation,
         .target = target,
-    });
+    })) {
+        inner.desired.set(cmd.channel, .{ .known = target });
+    }
 }
 
-fn queueIntensity(inner: *Inner, request: IntensityRequest) !void {
-    if (inner.intensity_queue.items.len >= 16) {
+fn queueIntensity(inner: *Inner, request: IntensityRequest) !bool {
+    const capacity = @max(inner.config.command_capacity, 1);
+    if (inner.intensity_queue.items.len >= capacity) {
         complete(inner, request.request_id, .{ .err = error.Busy });
-        return;
+        return false;
     }
     try inner.intensity_queue.append(inner.allocator, request);
+    return true;
 }
 
 fn commandSetSoftLimit(inner: *Inner, cmd: anytype) !void {
@@ -782,10 +794,8 @@ fn commandShutdown(inner: *Inner, request_id: RequestId) !void {
     inner.link_tasks.cancel(inner.io);
     inner.reconnect_tasks.cancel(inner.io);
     if (inner.link) |link| {
-        sendSilence(inner) catch {};
+        sendZeroIntensity(inner) catch {};
         link.disconnect(inner.io) catch {};
-        link.deinit(inner.io);
-        inner.link = null;
     }
     inner.state_mutex.lockUncancelable(inner.io);
     inner.state_mod.common.connection = .disconnected;
@@ -914,6 +924,13 @@ fn handleB1(inner: *Inner, bytes: [4]u8) !void {
     inner.state_mutex.unlock(inner.io);
 
     for (core.Channel.all) |channel| {
+        const pending_matches = if (inner.pending) |pending| switch (pending) {
+            .intensity => |p| p.channel == channel and p.sequence.value() == message.sequence.value(),
+            .stop => false,
+        } else false;
+        if (!pending_matches) {
+            inner.desired.set(channel, .{ .known = message.intensity.get(channel) });
+        }
         inner.events.publish(inner.io, .{ .device = .{ .intensity_changed = .{
             .channel = channel,
             .intensity = .{ .known = message.intensity.get(channel) },
@@ -990,6 +1007,18 @@ fn sendSilence(inner: *Inner) RuntimeError!void {
     link.write(inner.io, protocol.coyote.v3.gatt.char_write, &command.encode(), .auto) catch return error.Transport;
 }
 
+fn sendZeroIntensity(inner: *Inner) RuntimeError!void {
+    const link = inner.link orelse return error.NotReady;
+    const command = protocol.coyote.v3.B0Command{
+        .sequence = inner.sequence.next(),
+        .intensity = .{
+            .a = .{ .set = core.Intensity.min },
+            .b = .{ .set = core.Intensity.min },
+        },
+    };
+    link.write(inner.io, protocol.coyote.v3.gatt.char_write, &command.encode(), .auto) catch return error.Transport;
+}
+
 fn linkLost(inner: *Inner) !void {
     if (inner.link_lost) return;
     inner.link_lost = true;
@@ -1004,7 +1033,7 @@ fn linkLost(inner: *Inner) !void {
     finishPlayback(inner, .link_lost);
 
     if (inner.link) |link| {
-        sendSilence(inner) catch {};
+        sendZeroIntensity(inner) catch {};
         link.disconnect(inner.io) catch {};
         link.deinit(inner.io);
         inner.link = null;
@@ -1146,6 +1175,26 @@ fn handleReconnectFailed(inner: *Inner, attempts: u32) !void {
     }
 }
 
+fn waitForIntensity(session: *Session, channel: core.Channel, expected: u8) !void {
+    for (0..100) |_| {
+        const current = session.state(std.testing.io);
+        if (current.common.channels.get(channel).intensity.value()) |value| {
+            if (value.value() == expected) return;
+        }
+        std.Io.sleep(std.testing.io, .fromMilliseconds(5), .awake) catch return error.Canceled;
+    }
+    return error.Timeout;
+}
+
+fn latestB0(link: *transport.mock.MockLink) ?transport.mock.WriteRecord {
+    var found: ?transport.mock.WriteRecord = null;
+    var index: usize = 0;
+    while (link.writeAt(std.testing.io, index)) |record| : (index += 1) {
+        if (record.data.len == 20 and record.data[0] == 0xB0) found = record;
+    }
+    return found;
+}
+
 test "session ACK round trip and stop" {
     const core_mod = @import("pulselink_core");
     const transport_mod = @import("pulselink_transport");
@@ -1245,4 +1294,95 @@ test "session plays a pattern and stops" {
     const stop_id = session.stop(std.testing.io) catch unreachable;
     const stop_result = session.wait(std.testing.io, stop_id, .fromSeconds(1)) catch unreachable;
     try std.testing.expect(stop_result == .stop);
+}
+
+test "adjust sends relative magnitude and uses B1 baseline" {
+    const core_mod = @import("pulselink_core");
+    const transport_mod = @import("pulselink_transport");
+    var mock = transport_mod.mock.MockBackend.init(std.testing.allocator);
+    defer mock.deinit();
+    try mock.addDevice(.{
+        .id = core_mod.BleAddress.parse("aa:bb:cc:dd:ee:04") catch unreachable,
+        .name = "47L121000",
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const backend = mock.asBackend();
+    const devices = backend.scan(std.testing.io, arena.allocator(), .{}, .fromSeconds(1)) catch unreachable;
+    var session = Session.connect(std.testing.io, std.testing.allocator, backend, devices[0], .{
+        .tick_interval = .fromMilliseconds(10),
+    }) catch unreachable;
+    defer session.deinit(std.testing.io);
+
+    const link = mock.last_link orelse unreachable;
+    link.pushNotification(std.testing.io, core_mod.Uuid.from16(0x150B), &.{ 0xB1, 0, 50, 50 }) catch unreachable;
+    try waitForIntensity(&session, .a, 50);
+
+    const request_id = session.adjustIntensity(std.testing.io, .a, try core_mod.IntensityDelta.init(10)) catch unreachable;
+    std.Io.sleep(std.testing.io, .fromMilliseconds(30), .awake) catch {};
+    const b0 = latestB0(link) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 0b01), (b0.data[1] >> 2) & 0b11);
+    try std.testing.expectEqual(@as(u8, 10), b0.data[2]);
+    const seq = (b0.data[1] >> 4) & 0x0f;
+    link.pushNotification(std.testing.io, core_mod.Uuid.from16(0x150B), &.{ 0xB1, seq, 60, 50 }) catch unreachable;
+    const result = session.wait(std.testing.io, request_id, .fromSeconds(1)) catch unreachable;
+    try std.testing.expectEqual(@as(u8, 60), result.intensity.applied.value());
+}
+
+test "consecutive intensity commands use the queued baseline" {
+    const core_mod = @import("pulselink_core");
+    const transport_mod = @import("pulselink_transport");
+    var mock = transport_mod.mock.MockBackend.init(std.testing.allocator);
+    defer mock.deinit();
+    try mock.addDevice(.{
+        .id = core_mod.BleAddress.parse("aa:bb:cc:dd:ee:05") catch unreachable,
+        .name = "47L121000",
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const backend = mock.asBackend();
+    const devices = backend.scan(std.testing.io, arena.allocator(), .{}, .fromSeconds(1)) catch unreachable;
+    var cfg = Config{
+        .tick_interval = .fromMilliseconds(10),
+    };
+    cfg.safety.max_intensity = .init(
+        core_mod.Intensity.init(100) catch unreachable,
+        core_mod.Intensity.init(100) catch unreachable,
+    );
+    var session = Session.connect(std.testing.io, std.testing.allocator, backend, devices[0], cfg) catch unreachable;
+    defer session.deinit(std.testing.io);
+
+    const link = mock.last_link orelse unreachable;
+    link.pushNotification(std.testing.io, core_mod.Uuid.from16(0x150B), &.{ 0xB1, 0, 50, 50 }) catch unreachable;
+    try waitForIntensity(&session, .a, 50);
+
+    _ = session.setIntensity(std.testing.io, .a, core_mod.Intensity.init(100) catch unreachable) catch unreachable;
+    const adjust_id = session.adjustIntensity(std.testing.io, .a, core_mod.IntensityDelta.init(10) catch unreachable) catch unreachable;
+    try std.testing.expectError(error.SafetyLimit, session.wait(std.testing.io, adjust_id, .fromSeconds(1)));
+}
+
+test "shutdown sends zero intensity" {
+    const core_mod = @import("pulselink_core");
+    const transport_mod = @import("pulselink_transport");
+    var mock = transport_mod.mock.MockBackend.init(std.testing.allocator);
+    defer mock.deinit();
+    try mock.addDevice(.{
+        .id = core_mod.BleAddress.parse("aa:bb:cc:dd:ee:06") catch unreachable,
+        .name = "47L121000",
+    });
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const backend = mock.asBackend();
+    const devices = backend.scan(std.testing.io, arena.allocator(), .{}, .fromSeconds(1)) catch unreachable;
+    var session = Session.connect(std.testing.io, std.testing.allocator, backend, devices[0], .{
+        .tick_interval = .fromMilliseconds(10),
+    }) catch unreachable;
+    defer session.deinit(std.testing.io);
+
+    session.shutdown(std.testing.io) catch unreachable;
+    const link = mock.last_link orelse return error.TestUnexpectedResult;
+    const b0 = latestB0(link) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(u8, 0b1111), b0.data[1] & 0b1111);
+    try std.testing.expectEqual(@as(u8, 0), b0.data[2]);
+    try std.testing.expectEqual(@as(u8, 0), b0.data[3]);
 }

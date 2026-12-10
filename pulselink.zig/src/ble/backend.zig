@@ -63,6 +63,7 @@ const LinkState = struct {
     device: zig_ble.UnifiedDevice,
     address: core.BleAddress,
     mtu_value: ?u16 = null,
+    write_mode: ?bool = null,
     connected: std.atomic.Value(bool) = std.atomic.Value(bool).init(true),
     alive: std.atomic.Value(bool) = std.atomic.Value(bool).init(true),
     mutex: std.atomic.Mutex = .unlocked,
@@ -143,15 +144,21 @@ const LinkState = struct {
         const with_response = switch (mode) {
             .with_response => true,
             .without_response => false,
-            .auto => false,
+            .auto => self.write_mode orelse false,
         };
         self.device.writeCharacteristic(zigUuid(characteristic), data, with_response) catch |err| {
-            if (mode == .auto) {
+            if (mode == .auto and self.write_mode == null and !with_response and isUnsupportedWriteType(err)) {
                 self.device.writeCharacteristic(zigUuid(characteristic), data, true) catch |retry| return mapBleError(retry);
+                self.write_mode = true;
                 return;
             }
             return mapBleError(err);
         };
+        if (mode == .with_response) {
+            self.write_mode = true;
+        } else if (mode == .without_response or mode == .auto) {
+            self.write_mode = with_response;
+        }
     }
 
     fn read(ptr: *anyopaque, io: Io, characteristic: core.Uuid, buffer: []u8) transport.Error!usize {
@@ -362,13 +369,26 @@ pub const Backend = struct {
         self.links.append(self.allocator, link) catch return error.OutOfMemory;
     }
 
-    fn findLink(self: *Backend, address: core.BleAddress) ?*LinkState {
+    fn dispatchNotification(self: *Backend, address: core.BleAddress, uuid: zig_ble.UUID, data: []const u8) void {
         spinLock(&self.links_mutex);
         defer self.links_mutex.unlock();
         for (self.links.items) |link| {
-            if (link.address.eql(address)) return link;
+            if (link.address.eql(address)) {
+                if (link.alive.load(.acquire)) link.deliverNotification(uuid, data);
+                return;
+            }
         }
-        return null;
+    }
+
+    fn dispatchDisconnected(self: *Backend, address: core.BleAddress) void {
+        spinLock(&self.links_mutex);
+        defer self.links_mutex.unlock();
+        for (self.links.items) |link| {
+            if (link.address.eql(address)) {
+                if (link.alive.load(.acquire)) link.markDisconnected(self.io);
+                return;
+            }
+        }
     }
 
     fn scan(
@@ -454,7 +474,7 @@ pub const Backend = struct {
         const self: *Backend = @ptrCast(@alignCast(ptr));
         if (self.connectAddress(io, target.id)) |link| return link else |_| {}
         const devices = try Backend.scan(ptr, io, self.allocator, target.filter, .fromSeconds(8));
-        defer self.allocator.free(devices);
+        defer transport.freeScanResults(self.allocator, devices);
         if (devices.len == 0) return error.ConnectionFailed;
         return self.connectAddress(io, devices[0].id);
     }
@@ -490,15 +510,11 @@ pub const Backend = struct {
             switch (ev) {
                 .scan => |device| self.scan_state.add(device),
                 .notification => |notice| {
-                    if (self.findLink(notice.address)) |link| {
-                        link.deliverNotification(notice.uuid, notice.data[0..notice.len]);
-                    }
+                    self.dispatchNotification(notice.address, notice.uuid, notice.data[0..notice.len]);
                 },
                 .connection => |connection| switch (connection) {
                     .disconnected => |info| {
-                        if (self.findLink(core.BleAddress.fromBytes(info.address.bytes))) |link| {
-                            link.markDisconnected(self.io);
-                        }
+                        self.dispatchDisconnected(core.BleAddress.fromBytes(info.address.bytes));
                     },
                     else => {},
                 },
@@ -535,6 +551,13 @@ fn matchesZig(filter: transport.ScanFilter, device: zig_ble.DiscoveredDevice) bo
         }
     }
     return false;
+}
+
+fn isUnsupportedWriteType(err: zig_ble.BleError) bool {
+    return switch (err) {
+        error.NotSupported, error.ValueNotAllowed, error.InvalidParameter => true,
+        else => false,
+    };
 }
 
 fn mapBleError(err: zig_ble.BleError) transport.Error {

@@ -6,8 +6,8 @@ cd "$root"
 
 status=0
 
-if grep -R '@import("Zig_BLE")' src --include='*.zig' | grep -v '^src/ble/' >/dev/null; then
-  echo "Zig_BLE may only be imported from src/ble/" >&2
+if grep -R '@import("zig_ble")' src --include='*.zig' | grep -v '^src/ble/' >/dev/null; then
+  echo "zig_ble may only be imported from src/ble/" >&2
   status=1
 fi
 

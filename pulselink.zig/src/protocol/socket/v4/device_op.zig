@@ -40,7 +40,11 @@ pub const PulseFrameWire = union(enum) {
     pub fn jsonStringify(self: PulseFrameWire, jw: anytype) !void {
         switch (self) {
             .hex => |text| try jw.write(text),
-            .numbers => |bytes| try jw.write(bytes),
+            .numbers => |bytes| {
+                try jw.beginArray();
+                for (bytes) |byte| try jw.write(byte);
+                try jw.endArray();
+            },
         }
     }
 };
@@ -277,4 +281,18 @@ test "reject nonzero absolute intensity" {
     );
     defer operation.deinit();
     try std.testing.expectError(error.InvalidParameters, operation.value.validate());
+}
+
+test "numeric pulse frames serialize as arrays" {
+    var frames = [_]PulseFrameWire{.{ .numbers = &.{ 1, 2, 3 } }};
+    const operation = DeviceOperate{
+        .slot_id = "slot-a",
+        .action = .append_pulse_data,
+        .channel = 0,
+        .value = .{ .pulse_frames = &frames },
+        .version = 2,
+    };
+    const text = try std.json.Stringify.valueAlloc(std.testing.allocator, operation, .{});
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"v\":[[1,2,3]]") != null);
 }

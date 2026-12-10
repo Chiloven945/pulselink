@@ -4,8 +4,6 @@ const core = @import("pulselink_core");
 pub const SafetyPolicy = struct {
     max_intensity: core.ChannelMap(core.Intensity) = .init(core.Intensity.max, core.Intensity.max),
     max_delta: ?core.ChannelMap(core.IntensityDelta) = null,
-    allow_temporary: bool = true,
-    require_soft_limit: bool = false,
 };
 
 pub const ReconnectPolicy = struct {
@@ -30,7 +28,6 @@ pub const Config = struct {
     initial_soft_limit: core.ChannelMap(core.Intensity) = .init(core.Intensity.max, core.Intensity.max),
     balance: ?CoyoteV3Balance = null,
     command_capacity: usize = 64,
-    event_capacity: usize = 64,
 };
 
 test "defaults are safe and explicit" {

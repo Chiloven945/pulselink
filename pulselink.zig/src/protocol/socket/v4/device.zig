@@ -99,6 +99,17 @@ pub const SlotPatchEntry = struct {
             .slot_state = try json.optionalObject(allocator, object, "slotState"),
         };
     }
+
+    pub fn jsonStringify(self: SlotPatchEntry, jw: anytype) !void {
+        try jw.beginObject();
+        try jw.objectField("slotId");
+        try jw.write(self.slot_id);
+        try jw.objectField("props");
+        try jw.write(std.json.Value{ .object = self.props });
+        try jw.objectField("slotState");
+        try jw.write(std.json.Value{ .object = self.slot_state });
+        try jw.endObject();
+    }
 };
 
 pub const SlotPatch = struct {

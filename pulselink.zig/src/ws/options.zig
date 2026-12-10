@@ -16,11 +16,28 @@ pub const SocketState = enum {
     closed,
 };
 
+pub const EventId = struct {
+    len: u8 = 0,
+    bytes: [64]u8 = std.mem.zeroes([64]u8),
+
+    pub fn init(value: []const u8) EventId {
+        var out: EventId = .{};
+        const length = @min(value.len, out.bytes.len);
+        out.len = @intCast(length);
+        @memcpy(out.bytes[0..length], value[0..length]);
+        return out;
+    }
+
+    pub fn slice(self: EventId) []const u8 {
+        return self.bytes[0..self.len];
+    }
+};
+
 pub const SocketEvent = union(enum) {
     state_changed: SocketState,
-    target_id: []const u8,
-    client_attached: []const u8,
-    client_disconnected: []const u8,
+    target_id: EventId,
+    client_attached: EventId,
+    client_disconnected: EventId,
     heartbeat,
     pong: ?i64,
     idle_timeout,
