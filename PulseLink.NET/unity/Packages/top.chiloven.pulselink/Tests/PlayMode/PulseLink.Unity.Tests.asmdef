@@ -1,0 +1,9 @@
+{
+  "name": "PulseLink.Unity.Tests",
+  "references": [
+    "PulseLink.Unity"
+  ],
+  "optionalUnityReferences": [
+    "TestAssemblies"
+  ]
+}

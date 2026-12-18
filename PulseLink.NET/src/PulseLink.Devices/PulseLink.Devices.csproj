@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <PackageId>PulseLink.NET.Devices</PackageId>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../PulseLink.Runtime/PulseLink.Runtime.csproj" />
+    </ItemGroup>
+</Project>

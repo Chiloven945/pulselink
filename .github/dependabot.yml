@@ -8,6 +8,10 @@ updates:
     directory: /pulselink4j
     schedule:
       interval: daily
+  - package-ecosystem: nuget
+    directory: /PulseLink.NET
+    schedule:
+      interval: daily
   - package-ecosystem: github-actions
     directory: /
     schedule:

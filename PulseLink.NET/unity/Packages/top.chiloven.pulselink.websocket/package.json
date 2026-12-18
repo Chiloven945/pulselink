@@ -1,0 +1,19 @@
+{
+  "name": "top.chiloven.pulselink.websocket",
+  "displayName": "PulseLink.NET WebSockets",
+  "description": "DG-LAB V4 remote controller for desktop players.",
+  "version": "0.1.0-preview.1",
+  "unity": "6000.0",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "top.chiloven.pulselink": "0.1.0-preview.1",
+    "com.unity.nuget.newtonsoft-json": "3.2.2"
+  },
+  "samples": [
+    {
+      "displayName": "Remote devices",
+      "description": "Pair an app and list remote devices.",
+      "path": "Samples~/RemoteDevices"
+    }
+  ]
+}

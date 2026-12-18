@@ -1,0 +1,53 @@
+name: .NET CI
+
+on:
+  push:
+    paths:
+      - "PulseLink.NET/**"
+      - "spec/**"
+      - "pulselink-rs/crates/pulselink-relay/**"
+      - ".github/workflows/dotnet-ci.yml"
+  pull_request:
+    paths:
+      - "PulseLink.NET/**"
+      - "spec/**"
+      - "pulselink-rs/crates/pulselink-relay/**"
+      - ".github/workflows/dotnet-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: PulseLink.NET
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build repository relay
+        if: runner.os == 'Linux'
+        working-directory: pulselink-rs
+        run: |
+          cargo build --locked -p pulselink-relay
+          echo "PULSELINK_RELAY_BIN=$PWD/target/debug/pulselink-relay" >> "$GITHUB_ENV"
+      - run: dotnet build -c Release
+      - run: dotnet format whitespace --verify-no-changes --no-restore
+      - run: dotnet test -c Release --no-build
+      - run: dotnet run --project examples -c Release --no-build -- mock
+      - run: dotnet pack -c Release --no-build -o artifacts
+      - run: bash scripts/pack-unity.sh
+        shell: bash
+      - run: bash scripts/verify-packages.sh
+        shell: bash
+      - name: Run against the .NET Standard assemblies
+        run: dotnet test tests/PulseLink.Tests.csproj -p:TestStandard=true -c Release

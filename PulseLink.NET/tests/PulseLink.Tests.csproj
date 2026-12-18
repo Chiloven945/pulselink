@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <IsPackable>false</IsPackable>
+        <IsTestProject>true</IsTestProject>
+        <TargetFramework>net10.0</TargetFramework>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../src/PulseLink/PulseLink.csproj" Condition="'$(TestStandard)' != 'true'" />
+        <Reference Include="../src/PulseLink/bin/$(Configuration)/netstandard2.1/PulseLink*.dll" Condition="'$(TestStandard)' == 'true'" />
+        <PackageReference Include="Newtonsoft.Json" />
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="MSTest.TestAdapter" />
+        <PackageReference Include="MSTest.TestFramework" />
+        <ProjectReference Include="../testing/PulseLink.Testing.csproj" Condition="'$(TestStandard)' != 'true'" />
+        <Reference Include="../testing/bin/$(Configuration)/netstandard2.1/PulseLink.Testing.dll" Condition="'$(TestStandard)' == 'true'" />
+        <None Include="../../spec/test-vectors/**/*.json" Link="vectors/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+</Project>

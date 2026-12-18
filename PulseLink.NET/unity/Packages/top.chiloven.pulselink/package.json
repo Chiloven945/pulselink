@@ -1,0 +1,15 @@
+{
+  "name": "top.chiloven.pulselink",
+  "displayName": "PulseLink.NET",
+  "description": "DG-LAB device protocols, local sessions, mock transport and Unity lifecycle support.",
+  "version": "0.1.0-preview.1",
+  "unity": "6000.0",
+  "license": "Apache-2.0",
+  "samples": [
+    {
+      "displayName": "Mock device and playback",
+      "description": "Read battery and play silence on a mock GATT connection.",
+      "path": "Samples~/MockDevice"
+    }
+  ]
+}

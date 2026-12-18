@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <PackageId>PulseLink.NET.WebSockets</PackageId>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../PulseLink.Protocol/PulseLink.Protocol.csproj" />
+        <PackageReference Include="Newtonsoft.Json" />
+    </ItemGroup>
+</Project>

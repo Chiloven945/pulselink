@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <PackageId>PulseLink.NET.Bluetooth</PackageId>
+        <TargetFrameworks>net10.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+        <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../PulseLink.Transport/PulseLink.Transport.csproj" />
+        <PackageReference Include="InTheHand.BluetoothLE" />
+    </ItemGroup>
+</Project>

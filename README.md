@@ -12,6 +12,7 @@
 | [`pulselink-rs`](pulselink-rs/)   | Rust                                  | `0.1.0` published on crates.io |
 | [`pulselink4j`](pulselink4j/)     | Kotlin/JVM + optional Java extension  | J0-J9 complete                 |
 | [`pulselink.zig`](pulselink.zig/) | Zig                                   | 0.1 implementation             |
+| [`PulseLink.NET`](PulseLink.NET/) | C#                                    | `0.1.0-preview.1`              |
 | [`spec/`](spec/)                  | Protocol specification + test vectors | Shared source of truth         |
 
 ## Repository layout
@@ -21,9 +22,10 @@ pulselink/
 ├── pulselink-rs/        Rust workspace and crates
 ├── pulselink4j/         Gradle Kotlin/JVM workspace
 ├── pulselink.zig/       Zig workspace
+├── PulseLink.NET/       .NET solution and Unity packages
 ├── spec/                Protocol summaries and cross-language test vectors
 ├── docs/                Language-neutral documentation
-└── .github/workflows/   Rust and JVM CI
+└── .github/workflows/   CI and release workflows
 ```
 
 ## What is supported
@@ -76,6 +78,17 @@ deferred to a later release. Protocol tests read the canonical vectors from [
 `spec/test-vectors/`](spec/test-vectors/) directly. See [
 `pulselink.zig/README.md`](pulselink.zig/README.md) and
 [`pulselink.zig/docs/verification.md`](pulselink.zig/docs/verification.md).
+
+## .NET
+
+```bash
+cd PulseLink.NET
+dotnet test -c Release
+dotnet run --project examples -c Release -- mock
+```
+
+[`PulseLink.NET`](PulseLink.NET/README.md) targets .NET 10 and .NET Standard 2.1.
+The [Unity packages](PulseLink.NET/docs/unity.md) use the .NET Standard assemblies.
 
 ## Documentation
 

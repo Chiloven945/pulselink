@@ -1,0 +1,13 @@
+<Solution>
+    <Project Path="tests/PulseLink.Tests.csproj" />
+    <Project Path="src/PulseLink.Core/PulseLink.Core.csproj" />
+    <Project Path="src/PulseLink.Protocol/PulseLink.Protocol.csproj" />
+    <Project Path="src/PulseLink.Transport/PulseLink.Transport.csproj" />
+    <Project Path="src/PulseLink.Runtime/PulseLink.Runtime.csproj" />
+    <Project Path="src/PulseLink.Devices/PulseLink.Devices.csproj" />
+    <Project Path="src/PulseLink.Bluetooth/PulseLink.Bluetooth.csproj" />
+    <Project Path="src/PulseLink.WebSockets/PulseLink.WebSockets.csproj" />
+    <Project Path="src/PulseLink/PulseLink.csproj" />
+    <Project Path="testing/PulseLink.Testing.csproj" />
+    <Project Path="examples/PulseLink.Examples.csproj" />
+</Solution>

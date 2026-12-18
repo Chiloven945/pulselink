@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <PackageId>PulseLink.NET.Transport</PackageId>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../PulseLink.Core/PulseLink.Core.csproj" />
+    </ItemGroup>
+</Project>
