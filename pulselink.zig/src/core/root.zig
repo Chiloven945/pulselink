@@ -32,3 +32,7 @@ pub const WaveformCapabilities = capability.WaveformCapabilities;
 pub const DeviceCapabilities = capability.DeviceCapabilities;
 pub const DeviceKind = device.DeviceKind;
 pub const DeviceInfo = device.DeviceInfo;
+
+test {
+    @import("std").testing.refAllDecls(@This());
+}

@@ -37,6 +37,10 @@ pub const profile = device.profile;
 pub const coyote_v3 = device.coyote_v3;
 pub const RuntimeConfig = runtime.Config;
 pub const CoyoteV3Session = runtime.Session;
+pub const AccessorySession = device.AccessorySession;
+pub const AccessoryMessage = device.AccessoryMessage;
+pub const CoyoteV2Intensity = protocol.coyote.v2.CoyoteV2Intensity;
+pub const PwmPulse = protocol.coyote.v2.PwmPulse;
 pub const CoyoteV3Event = runtime.CoyoteV3Event;
 pub const SessionResult = runtime.Result;
 

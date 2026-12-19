@@ -1,8 +1,6 @@
 package top.chiloven.pulselink.runtime.internal
 
-import top.chiloven.pulselink.core.ChannelMap
-import top.chiloven.pulselink.core.DeviceEvent
-import top.chiloven.pulselink.core.Observed
+import top.chiloven.pulselink.core.*
 import top.chiloven.pulselink.protocol.coyote.v3.B1Message
 import top.chiloven.pulselink.runtime.CoyoteV3Event
 
@@ -14,22 +12,26 @@ internal class NotificationRouter(private val core: SessionCore) {
             core.emit(CoyoteV3Event.Device(DeviceEvent.Error(error.message ?: "invalid B1")))
             return
         }
-        val known = core.currentState().common.channels.map {
-            it.copy(intensity = Observed.Unknown)
-        }
-        val a = known.a.copy(intensity = Observed.Known(message.intensity.a))
-        val b = known.b.copy(intensity = Observed.Known(message.intensity.b))
-        core.updateState {
-            it.copy(
-                common = it.common.copy(
-                    channels = ChannelMap(a, b),
-                    revision = it.common.revision + 1,
-                ),
+        core.updateState { state ->
+            val (a, b) = state.common.channels
+            state.copy(
+                common = state.common.copy(
+                    channels = ChannelMap(
+                        a.copy(intensity = Observed.Known(message.intensity.a)),
+                        b.copy(intensity = Observed.Known(message.intensity.b)),
+                    ),
+                ).touch(),
                 lastB1 = message,
             )
         }
-        if (message.sequence.value != 0) {
-            core.ackTracker.complete(message.sequence)
+        if (message.sequence.value != 0) core.ackTracker.complete(message)
+        Channel.entries.forEach {
+            val change = DeviceEvent.IntensityChanged(
+                it,
+                Observed.Known(message.intensity[it]),
+                IntensitySource.Device,
+            )
+            core.tryEmit(CoyoteV3Event.Device(change))
         }
     }
 

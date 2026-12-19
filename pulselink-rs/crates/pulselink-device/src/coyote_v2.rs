@@ -20,7 +20,7 @@ use crate::session::{LocalEvent, SessionShared};
 #[derive(Clone)]
 pub struct CoyoteV2Session {
     shared: Arc<SessionShared>,
-    intensities: Arc<Mutex<ChannelMap<CoyoteV2Intensity>>>,
+    intensities: Arc<Mutex<(ChannelMap<CoyoteV2Intensity>, u64)>>,
 }
 
 impl CoyoteV2Session {
@@ -32,20 +32,21 @@ impl CoyoteV2Session {
             shared.set_battery(BatteryState::new(level));
         }
 
-        let intensities = Arc::new(Mutex::new(ChannelMap::new(
-            CoyoteV2Intensity::MIN,
-            CoyoteV2Intensity::MIN,
+        let intensities = Arc::new(Mutex::new((
+            ChannelMap::new(CoyoteV2Intensity::MIN, CoyoteV2Intensity::MIN),
+            0_u64,
         )));
         let intensity_shared = Arc::clone(&shared);
         let observed_intensities = Arc::clone(&intensities);
-        shared.spawn_pump(CHAR_PWM_AB2, move |bytes| {
+        let stream = shared.subscribe_required(CHAR_PWM_AB2).await?;
+        shared.spawn_pump(stream, move |bytes| {
             if let Ok(value) = PwmAb2::decode(bytes) {
                 {
                     let mut values = observed_intensities
                         .lock()
                         .expect("Coyote V2 intensity mutex poisoned");
-                    *values.get_mut(Channel::A) = value.a;
-                    *values.get_mut(Channel::B) = value.b;
+                    values.0 = ChannelMap::new(value.a, value.b);
+                    values.1 = values.1.wrapping_add(1);
                 }
                 intensity_shared.set_intensity(
                     Channel::A,
@@ -60,12 +61,14 @@ impl CoyoteV2Session {
             }
         });
 
-        let battery_shared = Arc::clone(&shared);
-        shared.spawn_pump(CHAR_BATTERY, move |bytes| {
-            if let Ok(level) = decode_battery(bytes) {
-                battery_shared.set_battery(BatteryState::new(level));
-            }
-        });
+        if let Ok(stream) = shared.link.subscribe(CHAR_BATTERY).await {
+            let battery_shared = Arc::clone(&shared);
+            shared.spawn_pump(stream, move |bytes| {
+                if let Ok(level) = decode_battery(bytes) {
+                    battery_shared.set_battery(BatteryState::new(level));
+                }
+            });
+        }
 
         shared.set_connection(pulselink_core::ConnectionState::Ready);
         Ok(Self {
@@ -98,15 +101,12 @@ impl CoyoteV2Session {
         channel: Channel,
         intensity: CoyoteV2Intensity,
     ) -> Result<(), DeviceError> {
-        self.shared.ensure_open()?;
-        let value = {
-            let mut intensities = self
-                .intensities
-                .lock()
-                .expect("Coyote V2 intensity mutex poisoned");
-            *intensities.get_mut(channel) = intensity;
-            *intensities
-        };
+        let _guard = self.shared.begin_write().await?;
+        let (mut value, revision) = *self
+            .intensities
+            .lock()
+            .expect("Coyote V2 intensity mutex poisoned");
+        *value.get_mut(channel) = intensity;
         let bytes = PwmAb2 {
             a: value.a,
             b: value.b,
@@ -116,6 +116,14 @@ impl CoyoteV2Session {
             .link
             .write(CHAR_PWM_AB2, &bytes, WriteMode::Auto)
             .await?;
+        let mut current = self
+            .intensities
+            .lock()
+            .expect("Coyote V2 intensity mutex poisoned");
+        if current.1 != revision {
+            return Ok(());
+        }
+        current.0 = value;
         self.shared
             .set_intensity(channel, display_intensity(intensity), IntensitySource::Sdk);
         Ok(())
@@ -123,10 +131,10 @@ impl CoyoteV2Session {
 
     /// Sends one 100 ms pulse parameter set to a channel.
     pub async fn set_pulse(&self, channel: Channel, pulse: PwmPulse) -> Result<(), DeviceError> {
-        self.shared.ensure_open()?;
+        let _guard = self.shared.begin_write().await?;
         let characteristic = match channel {
-            Channel::A => CHAR_PWM_B34,
-            Channel::B => CHAR_PWM_A34,
+            Channel::A => CHAR_PWM_A34,
+            Channel::B => CHAR_PWM_B34,
         };
         self.shared
             .link
@@ -152,13 +160,20 @@ impl CoyoteV2Session {
                 .intensities
                 .lock()
                 .expect("Coyote V2 intensity mutex poisoned")
+                .0
                 .get(channel),
         )
     }
 
     /// Disconnects and stops background pumps.
     pub async fn shutdown(&self) -> Result<(), DeviceError> {
-        self.shared.shutdown().await
+        self.shared
+            .shutdown(&[
+                (CHAR_PWM_AB2, &[0; 3]),
+                (CHAR_PWM_A34, &[0; 3]),
+                (CHAR_PWM_B34, &[0; 3]),
+            ])
+            .await
     }
 }
 

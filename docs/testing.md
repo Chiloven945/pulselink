@@ -1,52 +1,55 @@
 # Testing
 
-The full Rust strategy is in [`pulselink-rs/docs/ROADMAP.md`](../pulselink-rs/docs/ROADMAP.md). This page is the cross-implementation quick reference.
+## Shared harness
 
-## Layers
-
-| Layer          | Location                                  | Hardware |
-|----------------|-------------------------------------------|----------|
-| Unit           | crate `src` tests                         | No       |
-| Golden vectors | `pulselink-protocol/tests/vectors`        | No       |
-| Property       | `pulselink-protocol/tests`                | No       |
-| Mock GATT      | `pulselink-runtime` / `integration-tests` | No       |
-| Local relay    | `pulselink-relay` / `pulselink-lab`       | No       |
-| Terminal UI    | `pulselink-lab` (`TestBackend`, worker)   | No       |
-| Hardware       | `integration-tests/tests/hardware.rs`     | Yes      |
-| JVM unit       | `pulselink4j/*/src/test`                   | No       |
-| JVM WebSocket  | Ktor test server                           | No       |
-| JVM hardware   | `PULSELINK_HW=1` gated tests               | Yes      |
-
-## Commands
-
-Rust:
+From the repository root, run `bash tools/harness.sh` to open a terminal menu. The harness uses
+simulated GATT links and local WebSocket servers. A non-interactive run with no arguments selects
+the full suite. Each SDK runs in a separate process. A failure prints the native test log, and the
+harness finishes the remaining SDKs before exiting with a nonzero status.
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo test --workspace --no-default-features
-cargo test -p pulselink-protocol --features socket-v4
-cargo test -p pulselink-relay
-cargo test -p pulselink-lab
-cargo doc --workspace --no-deps
-cargo run -p pulselink-lab
+bash tools/harness.sh gatt all
+bash tools/harness.sh gatt jvm v3
+bash tools/harness.sh gatt zig ./my-scenario.json
+bash tools/harness.sh vectors all
+bash tools/harness.sh runtime rust
+bash tools/harness.sh ws dotnet
+bash tools/harness.sh all all
 ```
 
-JVM:
+| Suite     | What runs                                                                                        |
+|-----------|--------------------------------------------------------------------------------------------------|
+| `gatt`    | Shared mock BLE scenarios for V2, V3, PawPrints 1.0 and 1.1, Civet and Opossum                   |
+| `vectors` | All six protocol families under [spec/test-vectors](../spec/test-vectors/)                       |
+| `runtime` | SDK-specific session, playback, discovery and safety tests                                       |
+| `ws`      | WebSocket tests, including the Rust relay and the Zig loopback smoke test on supported systems   |
+| `all`     | Each SDK's native test suite, both .NET library targets and the Zig loopback smoke test on Linux |
 
-```bash
-cd pulselink4j
-./gradlew check
-./gradlew apiCheck
-./gradlew dokkaHtml
-```
+SDK selectors are `rust`, `jvm`, `dotnet`, `zig` and `all`. Install the selected toolchains using
+their project READMEs. The JVM runner uses the Gradle wrapper. A single-device run needs `jq`. Rust
+uses a test-only vector copy for Cargo packaging. The harness compares it with the canonical
+directory before the Rust vector and full suites. Run
+`bash pulselink-rs/scripts/sync-vectors.sh` to update the copy.
 
-## Test vectors
+For `ws all` and `all all` the harness builds the repository relay for .NET. For a .NET-only run,
+set `PULSELINK_RELAY_BIN` to the local relay executable to include that integration test. The .NET
+Standard 2.1 run loads the library assemblies on .NET 10. Unity player testing remains a separate
+step.
 
-Canonical vectors live in `spec/test-vectors/` at the repository root, shared with `pulselink4j`.
-Rust tests use a copy inside `pulselink-protocol` because Cargo packages cannot include files
-outside the crate directory. CI must verify the copies are in sync.
+## GATT replay
+
+Choose `v2`, `v3`, `paw10`, `paw11`, `civet` or `opossum` as the third argument. The input
+is [gatt.json](../spec/scenarios/gatt.json). To try a change, copy a scenario into a JSON array in a
+separate file and pass its path as the third argument.
+
+Each entry has a BLE advertisement name and ordered steps. Each SDK connects through its own device
+API and compares every write since the previous step with the expected characteristic and payload.
+The terminal shows expected writes after → and injected B1 notifications after ←. The `connected`
+step checks initialization writes. V3 uses initial limits of 20 on each channel, then changes B's
+limit to 15. The first B1 reports 9 after a request for 10 so the next relative operation can
+exercise device feedback. The `stop` step awaits confirmation. The other models end with `shutdown`
+and check the complete sequence of stop writes. The Opossum link reports MTU 23 to exercise
+operation without a display sync.
 
 ## Hardware tests
 

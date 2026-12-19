@@ -7,6 +7,8 @@ import java.util.concurrent.CompletableFuture;
 /** A connected Opossum session. */
 public non-sealed interface OpossumSession extends LocalSession {
 
+    CompletableFuture<Void> indicator(int color, boolean buttons);
+
     CompletableFuture<Void> setIntensity(Channel channel, int intensity);
 
     CompletableFuture<Void> pulse(Channel channel, int[] values);

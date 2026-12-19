@@ -294,7 +294,6 @@ impl Connector for BtleplugCentral {
         let device = devices
             .iter()
             .find(|device| device.id == target.device_id)
-            .or_else(|| devices.first())
             .ok_or_else(|| TransportError::DeviceNotFound(target.device_id.clone()))?;
 
         let peripheral = self

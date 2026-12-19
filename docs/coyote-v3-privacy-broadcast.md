@@ -41,10 +41,7 @@ If the device address has no `Complete Local Name: 47L121000` field, it is using
 `DeviceProfile::fallback_scan_filter()` retries with the profile service UUID when the name scan
 finds nothing. `DeviceClient::scan_profile()` runs the fallback automatically.
 
-An unnamed device advertising `0x180C` is treated as a **Coyote V3 candidate**. This is a pragmatic
-fallback because V3 is the currently documented device with privacy broadcast; `0x180C` is shared
-with Opossum, Civet, and PawPrints. The lab labels it `(unnamed)` and prints a warning. If
-connecting and V3 initialization fails, switch the device to public broadcast and rescan.
-
-The robustness fallback does not replace the official procedure: in privacy mode the device does not
-expose a name, so third-party discovery cannot reliably identify it by name alone.
+A targeted `scan v3` in the lab includes unnamed `0x180C` candidates. Connect by index after that
+scan. In the Rust SDK use `connect_coyote_v3` for a candidate. Generic discovery leaves unnamed
+`0x180C` devices unclassified because Opossum, Civet and PawPrints share that service. If the V3
+initialization fails, switch the device to public broadcast and rescan.

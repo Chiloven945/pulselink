@@ -50,20 +50,20 @@ internal class CoyoteV3SessionAdapter(
     override fun runtimeStates(): Flow.Publisher<CoyoteV3State> =
         context.publisher(
             session.state.map { it.toJava() },
-            conflate = true
+            conflate = true,
         )
 
     override fun runtimeEvents(): Flow.Publisher<CoyoteV3Event> =
         context.publisher(
             session.events.map { it.toJava() },
-            conflate = false
+            conflate = false,
         )
 
     override fun setIntensity(channel: Channel, intensity: Int): CompletableFuture<Void> =
         context.futureVoid {
             session.setIntensity(
                 channel.toKotlin(),
-                Intensity.of(intensity)
+                Intensity.of(intensity),
             )
         }
 
@@ -71,7 +71,7 @@ internal class CoyoteV3SessionAdapter(
         context.futureVoid {
             session.adjustIntensity(
                 channel.toKotlin(),
-                IntensityDelta.of(delta)
+                IntensityDelta.of(delta),
             )
         }
 
@@ -79,7 +79,7 @@ internal class CoyoteV3SessionAdapter(
         context.futureVoid {
             session.setSoftLimit(
                 channel.toKotlin(),
-                Intensity.of(intensity)
+                Intensity.of(intensity),
             )
         }
 
@@ -93,12 +93,12 @@ internal class CoyoteV3SessionAdapter(
 
     override fun play(
         pattern: Pattern,
-        options: PlayOptions
+        options: PlayOptions,
     ): CompletableFuture<PlayHandle> =
         context.future {
             val handle = session.play(
                 pattern.toKotlin(),
-                options.toKotlin()
+                options.toKotlin(),
             )
             PlayHandleAdapter(context, handle)
         }
@@ -111,7 +111,7 @@ internal class CoyoteV3SessionAdapter(
 
     override fun shutdown(): CompletableFuture<Void> =
         context
-                .futureVoid { session.close() }
+                .futureVoid { session.shutdown() }
                 .whenComplete { _, _ -> context.close() }
 
     override fun close() {

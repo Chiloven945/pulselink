@@ -111,6 +111,18 @@ pub fn build(b: *std.Build) void {
         const tests = b.addTest(.{ .root_module = module });
         check_step.dependOn(&tests.step);
         const run_tests = b.addRunArtifact(tests);
+        if (module == device) {
+            const path = b.option([]const u8, "scenarios", "Path to the mock GATT scenario file") orelse "../spec/scenarios/gatt.json";
+            run_tests.setEnvironmentVariable("PULSELINK_SCENARIOS", path);
+            run_tests.has_side_effects = true;
+            b.step("test-device", "Run mock GATT scenarios and discovery tests").dependOn(&run_tests.step);
+        }
+        if (module == protocol) {
+            run_tests.has_side_effects = true;
+            b.step("test-protocol", "Run protocol tests and shared vectors").dependOn(&run_tests.step);
+        }
+        if (module == runtime) b.step("test-runtime", "Run Coyote V3 session tests").dependOn(&run_tests.step);
+        if (module == ws) b.step("test-ws", "Run WebSocket tests").dependOn(&run_tests.step);
         test_step.dependOn(&run_tests.step);
     }
 

@@ -8,9 +8,9 @@ import top.chiloven.pulselink.transport.Backend
 import top.chiloven.pulselink.transport.DiscoveredDevice
 import top.chiloven.pulselink.transport.ScanFilter
 import kotlin.time.Duration
-import kotlinx.coroutines.*
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /** Creates local sessions over a transport backend. */
 public class Client(
@@ -18,9 +18,8 @@ public class Client(
     private val config: ClientConfig = ClientConfig(),
 ) : AutoCloseable {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessions = mutableListOf<CoyoteV3Session>()
-    private val sessionsLock = Mutex()
+    private var closed = false
 
     /** Scans for devices. */
     public suspend fun scan(
@@ -33,6 +32,7 @@ public class Client(
         device: DiscoveredDevice,
         config: CoyoteV3Config = CoyoteV3Config(),
     ): CoyoteV3Session {
+        synchronized(sessions) { if (closed) throw RuntimeException.Closed() }
         val link = withTimeout(this.config.connectTimeout) { backend.connect(device) }
         val session = CoyoteV3Session(
             backend = backend,
@@ -48,20 +48,31 @@ public class Client(
                 serviceUuids = emptyList(),
             ),
         )
-        session.initialize()
-        sessionsLock.withLock { sessions += session }
+        try {
+            session.initialize()
+            synchronized(sessions) {
+                if (closed) throw RuntimeException.Closed()
+                sessions += session
+            }
+        } catch (error: Throwable) {
+            withContext(NonCancellable) { session.shutdown() }
+            throw error
+        }
         return session
     }
 
-    override fun close() {
-        scope.cancel()
+    private fun drain(): List<CoyoteV3Session> = synchronized(sessions) {
+        closed = true
+        sessions.toList().also { sessions.clear() }
     }
 
-    /** Closes all sessions and the client scope. */
+    override fun close() {
+        drain().forEach { it.close() }
+    }
+
+    /** Waits for every session to send its stop command and disconnect. */
     public suspend fun shutdown() {
-        val toClose = sessionsLock.withLock { sessions.toList().also { sessions.clear() } }
-        toClose.forEach { it.close() }
-        scope.cancel()
+        withContext(NonCancellable) { drain().forEach { it.shutdown() } }
     }
 
 }

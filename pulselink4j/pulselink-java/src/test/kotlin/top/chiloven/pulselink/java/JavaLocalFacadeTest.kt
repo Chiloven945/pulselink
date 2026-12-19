@@ -2,8 +2,9 @@ package top.chiloven.pulselink.java
 
 import top.chiloven.pulselink.java.core.Channel
 import top.chiloven.pulselink.java.core.ConnectionState
-import top.chiloven.pulselink.java.core.DeviceState
 import top.chiloven.pulselink.java.device.CoyoteV2Session
+import top.chiloven.pulselink.java.device.PawPrintsMessage
+import top.chiloven.pulselink.java.device.PawPrintsSession
 import top.chiloven.pulselink.java.internal.BridgeContext
 import top.chiloven.pulselink.java.internal.toKotlin
 import top.chiloven.pulselink.java.runtime.CoyoteV3Config
@@ -30,7 +31,7 @@ import kotlinx.coroutines.*
 class JavaLocalFacadeTest {
 
     @Test
-    fun connectsAndControlsCoyoteV3() =
+    fun connectsAndControlsCoyoteV3(): Unit =
         runBlocking<Unit> {
             val device = DiscoveredDevice(
                 "dev-v3",
@@ -45,7 +46,7 @@ class JavaLocalFacadeTest {
             link.setReadData(
                 GattCharacteristic(
                     SERVICE_BATTERY,
-                    CHAR_BATTERY
+                    CHAR_BATTERY,
                 ),
                 byteArrayOf(80),
             )
@@ -65,15 +66,15 @@ class JavaLocalFacadeTest {
 
                     assertEquals(
                         ConnectionState.READY,
-                        session.state().connection()
+                        session.state().connection(),
                     )
                     assertEquals(
                         80,
-                        session.state().battery()?.level()
+                        session.state().battery()?.level(),
                     )
                     assertEquals(
                         ConnectionState.READY,
-                        firstState(session.states())
+                        firstItem(session.states())
                                 .get(5, TimeUnit.SECONDS)
                                 .connection(),
                     )
@@ -85,7 +86,7 @@ class JavaLocalFacadeTest {
                         link.writes().any { write ->
                             write.data.size == 20 &&
                                     (write.data[0].toInt() and 0xFF) == 0xB0
-                        }
+                        },
                     )
 
                     val stopped = session
@@ -103,7 +104,7 @@ class JavaLocalFacadeTest {
         }
 
     @Test
-    fun connectsAndControlsCoyoteV2() =
+    fun connectsAndControlsCoyoteV2(): Unit =
         runBlocking<Unit> {
             val device = DiscoveredDevice(
                 "dev-v2",
@@ -132,37 +133,64 @@ class JavaLocalFacadeTest {
             }
         }
 
+    @Test
+    fun pawPrintsPreservesSignedSamplesAndRestoresNoTriggerOnClientClose() {
+        val device = DiscoveredDevice("paw", "47L120300", -40, emptyList(), emptyList(), true)
+        val backend = MockBackend(listOf(device.toKotlin()))
+        val link = MockGattLink(TransportDeviceId("paw"))
+        backend.pushLink(link)
+        testClient(backend).use { client ->
+            val session = client.connect(device).get(5, TimeUnit.SECONDS) as PawPrintsSession
+            val sample = firstItem(session.messages())
+            session.configureRawSensor(3).get(5, TimeUnit.SECONDS)
+            link.injectNotification(
+                GattCharacteristic(SERVICE_CONTROL, CHAR_NOTIFY),
+                byteArrayOf(0xD0.toByte(), 3, 17, 1, 9, -2, 127, -128, 52),
+            )
+            assertEquals(
+                PawPrintsMessage.Sensor(3, 17, 1, 9, -2, 127, -128, 52),
+                sample.get(5, TimeUnit.SECONDS),
+            )
+        }
+        assertTrue(!link.isConnected)
+        val writes = link.writes()
+        assertEquals(3, writes.size)
+        assertTrue(writes.first().data.contentEquals(writes.last().data))
+    }
+
     private fun testClient(backend: MockBackend): PulseLinkClient =
         PulseLinkClient(
             PulseLinkBackendAdapter(
                 BridgeContext(),
-                backend
-            )
+                backend,
+            ),
         )
 
-    private fun firstState(
-        publisher: Flow.Publisher<DeviceState>
-    ): CompletableFuture<DeviceState> =
-        CompletableFuture<DeviceState>().apply {
-            publisher.subscribe(object : Flow.Subscriber<DeviceState> {
-                override fun onSubscribe(subscription: Flow.Subscription) {
-                    subscription.request(1)
-                }
+    private fun <T : Any> firstItem(
+        publisher: Flow.Publisher<T>,
+    ): CompletableFuture<T> =
+        CompletableFuture<T>().apply {
+            publisher.subscribe(
+                object : Flow.Subscriber<T> {
+                    override fun onSubscribe(subscription: Flow.Subscription) {
+                        subscription.request(1)
+                    }
 
-                override fun onNext(item: DeviceState) {
-                    complete(item)
-                }
+                    override fun onNext(item: T) {
+                        complete(item)
+                    }
 
-                override fun onError(error: Throwable) {
-                    completeExceptionally(error)
-                }
+                    override fun onError(error: Throwable) {
+                        completeExceptionally(error)
+                    }
 
-                override fun onComplete() {
-                    completeExceptionally(
-                        IllegalStateException("state publisher completed")
-                    )
-                }
-            })
+                    override fun onComplete() {
+                        completeExceptionally(
+                            IllegalStateException("publisher completed without a value"),
+                        )
+                    }
+                },
+            )
         }
 
     private suspend fun acknowledgeB0(link: MockGattLink) {
@@ -176,13 +204,13 @@ class JavaLocalFacadeTest {
                     link.injectNotification(
                         GattCharacteristic(
                             SERVICE_CONTROL,
-                            CHAR_NOTIFY
+                            CHAR_NOTIFY,
                         ),
                         byteArrayOf(
                             0xB1.toByte(),
                             sequence.toByte(),
                             0,
-                            0
+                            0,
                         ),
                     )
                 }

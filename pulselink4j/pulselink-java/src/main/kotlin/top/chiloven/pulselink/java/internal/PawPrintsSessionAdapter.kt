@@ -3,8 +3,10 @@ package top.chiloven.pulselink.java.internal
 import top.chiloven.pulselink.java.core.DeviceKind
 import top.chiloven.pulselink.java.core.DeviceState
 import top.chiloven.pulselink.java.core.LocalEvent
+import top.chiloven.pulselink.java.device.PawPrintsMessage
 import top.chiloven.pulselink.java.device.PawPrintsProbability
 import top.chiloven.pulselink.java.device.PawPrintsSession
+import top.chiloven.pulselink.protocol.pawprints.Message
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Flow
 import kotlinx.coroutines.flow.map
@@ -25,14 +27,73 @@ internal class PawPrintsSessionAdapter(
     override fun states(): Flow.Publisher<DeviceState> =
         context.publisher(
             session.state.map { it.toJava() },
-            conflate = true
+            conflate = true,
         )
 
     override fun events(): Flow.Publisher<LocalEvent> =
         context.publisher(
             session.events.map { it.toJava() },
-            conflate = false
+            conflate = false,
         )
+
+    override fun messages(): Flow.Publisher<PawPrintsMessage> =
+        context.publisher(session.messages.map { it.toJava() }, conflate = false)
+
+    private fun Message.toJava(): PawPrintsMessage = when (this) {
+        is Message.Info ->
+            with(message) {
+                PawPrintsMessage.DeviceInfo(color, deviceType, battery)
+            }
+
+        is Message.Activated ->
+            with(message) {
+                PawPrintsMessage.Activated(
+                    color,
+                    eventId,
+                    parameter,
+                )
+            }
+
+        is Message.Deactivated ->
+            with(message) {
+                PawPrintsMessage.Deactivated(color, eventId)
+            }
+
+        is Message.Parameter ->
+            with(message) {
+                PawPrintsMessage.Parameter(
+                    color,
+                    eventId,
+                    parameter,
+                )
+            }
+
+        is Message.Sensor ->
+            with(message) {
+                PawPrintsMessage.Sensor(
+                    color,
+                    sequence,
+                    button,
+                    acceleration,
+                    x,
+                    y,
+                    z,
+                    voltage,
+                )
+            }
+
+        is Message.Angles ->
+            with(message) {
+                PawPrintsMessage.Angles(
+                    x.first,
+                    x.second,
+                    y.first,
+                    y.second,
+                    z.first,
+                    z.second,
+                )
+            }
+    }
 
     override fun noTrigger(color: Int): CompletableFuture<Void> =
         context.futureVoid {
@@ -57,7 +118,7 @@ internal class PawPrintsSessionAdapter(
     override fun shoulderLightFlash(
         colorA: Int,
         colorB: Int,
-        speed: Int
+        speed: Int,
     ): CompletableFuture<Void> =
         context.futureVoid {
             session.shoulderLightFlash(colorA, colorB, speed)
@@ -85,7 +146,7 @@ internal class PawPrintsSessionAdapter(
                     decreaseOnDeactivation = decreaseOnDeactivation,
                     decreaseRate = decreaseRate,
                     increaseOnActivation = increaseOnActivation,
-                )
+                ),
             )
         }
 
@@ -100,7 +161,7 @@ internal class PawPrintsSessionAdapter(
                     color = color,
                     events = events.map { it.eventId() to it.probability() },
                     cooldownSeconds = cooldownSeconds,
-                )
+                ),
             )
         }
 
@@ -120,7 +181,7 @@ internal class PawPrintsSessionAdapter(
                     highImpedance = highImpedance,
                     targetRange = targetMin to targetMax,
                     mappingRange = mappingRange,
-                )
+                ),
             )
         }
 

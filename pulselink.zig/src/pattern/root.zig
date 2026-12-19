@@ -14,3 +14,7 @@ pub const Timeline = timeline.Timeline;
 pub const frame_duration_ms = timeline.frame_duration_ms;
 pub const Pattern = pattern.Pattern;
 pub const PatternCursor = pattern.PatternCursor;
+
+test {
+    @import("std").testing.refAllDecls(@This());
+}

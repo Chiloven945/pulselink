@@ -229,6 +229,14 @@ impl Message {
     /// Decodes a notification by its header.
     pub fn decode(bytes: &[u8]) -> Result<Self, ProtocolError> {
         match bytes.first().copied() {
+            Some(0x51) if bytes.len() == 4 && bytes[3] > 100 => {
+                Err(ProtocolError::ValueOutOfRange {
+                    field: "PawPrints battery",
+                    value: i64::from(bytes[3]),
+                    min: 0,
+                    max: 100,
+                })
+            }
             Some(0x51) if bytes.len() == 4 => Ok(Self::Info(Message51 {
                 color: bytes[1],
                 device_type: bytes[2],

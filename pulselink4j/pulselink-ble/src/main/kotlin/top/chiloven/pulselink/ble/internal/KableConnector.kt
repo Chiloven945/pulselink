@@ -56,7 +56,7 @@ internal class KableConnector(
                     peripheral,
                     characteristics,
                     mtu,
-                    operationTimeout
+                    operationTimeout,
                 )
             }
         } catch (_: TimeoutCancellationException) {
@@ -68,7 +68,7 @@ internal class KableConnector(
         } catch (error: Exception) {
             throw TransportException.ConnectFailed(
                 error.message ?: "connect failed",
-                error
+                error,
             )
         }
     }
@@ -85,8 +85,8 @@ internal class KableConnector(
                         target.deviceId,
                         null,
                         null,
-                        emptyList()
-                    )
+                        emptyList(),
+                    ),
                 )
             } catch (_: TransportException) {
                 reconnectByScan(target, scan)
@@ -96,8 +96,16 @@ internal class KableConnector(
     }
 
     fun close() {
-        peripherals.values.forEach { peripheral -> runCatching { peripheral.close() } }
+        var failure: Exception? = null
+        peripherals.values.forEach {
+            try {
+                it.close()
+            } catch (error: Exception) {
+                if (failure == null) failure = error else failure.addSuppressed(error)
+            }
+        }
         peripherals.clear()
+        failure?.let { throw it }
     }
 
     private suspend fun reconnectByScan(
@@ -105,8 +113,8 @@ internal class KableConnector(
         scan: suspend (ScanFilter, Duration) -> List<DiscoveredDevice>,
     ): GattLink {
         val devices = scan(target.filter, 8.seconds)
-        val device = devices.firstOrNull { it.id == target.deviceId } ?: devices.firstOrNull()
-        ?: throw TransportException.DeviceNotFound(target.deviceId)
+        val device = devices.firstOrNull { it.id == target.deviceId }
+            ?: throw TransportException.DeviceNotFound(target.deviceId)
         return connect(device)
     }
 

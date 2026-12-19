@@ -62,31 +62,39 @@ internal class PulseLinkBackendAdapter(
             )
             CoyoteV3SessionAdapter(
                 BridgeContext(),
-                session.runtime
+                session.runtime,
             ).also { sessions += it }
         }
 
     override fun shutdown(): CompletableFuture<Void> =
         context.futureVoid {
-            closeSessions()
-            client.close()
-            closeBackend()
+            try {
+                client.shutdown()
+            } finally {
+                release()
+            }
         }.whenComplete { _, _ -> context.close() }
 
     override fun close() {
-        closeSessions()
-        runCatching { client.close() }
-        closeBackend()
-        context.close()
+        shutdown().join()
     }
 
-    private fun closeSessions() {
-        sessions.forEach { runCatching { it.close() } }
-        sessions.clear()
-    }
-
-    private fun closeBackend() {
-        runCatching { (backend as? AutoCloseable)?.close() }
-    }
+    private fun release(): Unit =
+        (backend as? AutoCloseable).use {
+            val snapshot = sessions.toList()
+            sessions.clear()
+            var failure: Exception? = null
+            snapshot.forEach {
+                try {
+                    it.close()
+                } catch (error: Exception) {
+                    when (failure) {
+                        null -> failure = error
+                        else -> failure.addSuppressed(error)
+                    }
+                }
+            }
+            failure?.let { throw it }
+        }
 
 }

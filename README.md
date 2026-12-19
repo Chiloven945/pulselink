@@ -24,6 +24,7 @@ pulselink/
 ├── pulselink.zig/       Zig workspace
 ├── PulseLink.NET/       .NET solution and Unity packages
 ├── spec/                Protocol summaries and cross-language test vectors
+├── tools/               Cross-language test harness
 ├── docs/                Language-neutral documentation
 └── .github/workflows/   CI and release workflows
 ```
@@ -38,6 +39,12 @@ pulselink/
 - Windows, Linux, and macOS first.
 
 See [`docs/devices.md`](docs/devices.md) for the support matrix.
+
+## Test harness
+
+Run `bash tools/harness.sh` to choose a suite, SDK and mock device. To replay the same BLE commands
+on all four implementations, run `bash tools/harness.sh gatt all`. The
+[testing guide](docs/testing.md) covers custom scenarios, protocol vectors and hardware tests.
 
 ## Rust
 

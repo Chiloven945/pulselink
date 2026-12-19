@@ -25,60 +25,61 @@ public data class DeviceProfile(
         val name = device.name
         return (name != null && namePrefixes.any(name::startsWith)) ||
                 (kind == DeviceKind.CoyoteV3 &&
-                        name == null &&
+                        name.isNullOrBlank() &&
                         serviceUuids.any(device.serviceUuids::contains)) ||
                 classify(device) == kind
     }
 
     /** Initial capabilities for this kind. */
-    public fun initialCapabilities(): DeviceCapabilities = when (kind) {
-        DeviceKind.CoyoteV2 -> DeviceCapabilities(
-            channels = ChannelSet.AB,
-            battery = true,
-            intensity = IntensityCapabilities(
-                absolute = true,
-                max = Intensity.MAX
-            ),
-        )
+    public fun initialCapabilities(): DeviceCapabilities =
+        when (kind) {
+            DeviceKind.CoyoteV2 -> DeviceCapabilities(
+                channels = ChannelSet.AB,
+                battery = true,
+                intensity = IntensityCapabilities(
+                    absolute = true,
+                    max = Intensity.MAX,
+                ),
+            )
 
-        DeviceKind.CoyoteV3 -> DeviceCapabilities(
-            channels = ChannelSet.AB,
-            battery = true,
-            intensity = IntensityCapabilities(
-                absolute = true,
-                relative = true,
-                temporary = true,
-                max = Intensity.MAX
-            ),
-            waveform = WaveformCapabilities(v3Frames = true),
-            settings = true,
-        )
+            DeviceKind.CoyoteV3 -> DeviceCapabilities(
+                channels = ChannelSet.AB,
+                battery = true,
+                intensity = IntensityCapabilities(
+                    absolute = true,
+                    relative = true,
+                    temporary = true,
+                    max = Intensity.MAX,
+                ),
+                waveform = WaveformCapabilities(v3Frames = true),
+                settings = true,
+            )
 
-        DeviceKind.Opossum -> DeviceCapabilities(
-            channels = ChannelSet.AB,
-            battery = true,
-            intensity = IntensityCapabilities(
-                absolute = true,
-                max = Intensity.MAX
-            ),
-            vibration = true,
-            buttons = true,
-        )
+            DeviceKind.Opossum -> DeviceCapabilities(
+                channels = ChannelSet.AB,
+                battery = true,
+                intensity = IntensityCapabilities(
+                    absolute = true,
+                    max = Intensity.MAX,
+                ),
+                vibration = true,
+                buttons = true,
+            )
 
-        DeviceKind.Civet -> DeviceCapabilities(
-            channels = ChannelSet.NONE,
-            battery = true,
-            pressure = true,
-        )
+            DeviceKind.Civet -> DeviceCapabilities(
+                channels = ChannelSet.NONE,
+                battery = true,
+                pressure = true,
+            )
 
-        DeviceKind.PawPrints -> DeviceCapabilities(
-            channels = ChannelSet.NONE,
-            battery = true,
-            pressure = true,
-            buttons = true,
-        )
+            DeviceKind.PawPrints -> DeviceCapabilities(
+                channels = ChannelSet.NONE,
+                battery = true,
+                pressure = true,
+                buttons = true,
+            )
 
-        is DeviceKind.Unknown -> DeviceCapabilities()
-    }
+            is DeviceKind.Unknown -> DeviceCapabilities()
+        }
 
 }

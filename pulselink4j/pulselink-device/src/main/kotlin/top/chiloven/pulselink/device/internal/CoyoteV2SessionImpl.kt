@@ -10,25 +10,43 @@ import top.chiloven.pulselink.protocol.coyote.v2.CoyoteV2Intensity
 import top.chiloven.pulselink.protocol.coyote.v2.PwmAb2
 import top.chiloven.pulselink.protocol.coyote.v2.PwmPulse
 import top.chiloven.pulselink.protocol.coyote.v2.encodeInterval
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-internal class CoyoteV2SessionImpl(private val base: BaseSession) {
+internal class CoyoteV2SessionImpl(
+    private val base: BaseSession,
+    private val wire: AtomicReference<PwmAb2>,
+) {
 
-    val kind: DeviceKind get() = DeviceKind.CoyoteV2
-    val state: StateFlow<DeviceState> get() = base.state
-    val events: SharedFlow<LocalEvent> get() = base.events
+    private val updates = Mutex()
+    val wireIntensity: PwmAb2
+        get() = wire.get()
 
-    suspend fun setIntensity(channel: Channel, intensity: Intensity) {
-        val value = CoyoteV2Intensity.fromDisplay(intensity.value)
-        val current = currentWire()
-        val next = when (channel) {
-            Channel.A -> PwmAb2(value, current.b)
-            Channel.B -> PwmAb2(current.a, value)
+    val kind: DeviceKind
+        get() = DeviceKind.CoyoteV2
+    val state: StateFlow<DeviceState>
+        get() = base.state
+    val events: SharedFlow<LocalEvent>
+        get() = base.events
+
+    suspend fun setIntensity(channel: Channel, intensity: Intensity) =
+        setWireIntensity(channel, CoyoteV2Intensity.fromDisplay(intensity.value))
+
+    suspend fun setWireIntensity(channel: Channel, value: CoyoteV2Intensity) =
+        updates.withLock {
+            val current = wire.get()
+            val next = when (channel) {
+                Channel.A -> current.copy(a = value)
+                Channel.B -> current.copy(b = value)
+            }
+            base.writeRaw(GattIds.PWM_AB2, next.encode())
+            if (wire.compareAndSet(current, next)) {
+                base.updateIntensity(channel, Intensity.of(value.display()))
+            }
         }
-        base.writeRaw(GattIds.PWM_AB2, next.encode())
-        base.updateIntensity(channel, intensity)
-    }
 
     suspend fun setPulse(channel: Channel, pulse: PwmPulse) {
         val characteristic = when (channel) {
@@ -40,24 +58,14 @@ internal class CoyoteV2SessionImpl(private val base: BaseSession) {
 
     suspend fun setPulse(
         channel: Channel,
-        interval: PulseInterval
-    ) {
+        interval: PulseInterval,
+    ) =
         setPulse(channel, encodeInterval(interval))
-    }
 
     suspend fun shutdown(): Unit =
         base.shutdown()
 
     fun close(): Unit =
         base.close()
-
-    private fun currentWire(): PwmAb2 {
-        val a = state.value.channel(Channel.A).intensity.valueOrNull()?.value ?: 0
-        val b = state.value.channel(Channel.B).intensity.valueOrNull()?.value ?: 0
-        return PwmAb2(
-            CoyoteV2Intensity.fromDisplay(a),
-            CoyoteV2Intensity.fromDisplay(b)
-        )
-    }
 
 }

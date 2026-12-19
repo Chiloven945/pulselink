@@ -377,6 +377,7 @@ public abstract interface class top/chiloven/pulselink/java/device/CoyoteV2Sessi
 	public abstract fun setIntensity (Ltop/chiloven/pulselink/java/core/Channel;I)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun setPulse (Ltop/chiloven/pulselink/java/core/Channel;III)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun setPulseInterval (Ltop/chiloven/pulselink/java/core/Channel;I)Ljava/util/concurrent/CompletableFuture;
+	public abstract fun setWireIntensity (Ltop/chiloven/pulselink/java/core/Channel;I)Ljava/util/concurrent/CompletableFuture;
 }
 
 public abstract interface class top/chiloven/pulselink/java/device/CoyoteV3Session : top/chiloven/pulselink/java/device/LocalSession {
@@ -404,8 +405,79 @@ public abstract interface class top/chiloven/pulselink/java/device/LocalSession 
 
 public abstract interface class top/chiloven/pulselink/java/device/OpossumSession : top/chiloven/pulselink/java/device/LocalSession {
 	public abstract fun display (II)Ljava/util/concurrent/CompletableFuture;
+	public abstract fun indicator (IZ)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun pulse (Ltop/chiloven/pulselink/java/core/Channel;[I)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun setIntensity (Ltop/chiloven/pulselink/java/core/Channel;I)Ljava/util/concurrent/CompletableFuture;
+}
+
+public abstract interface class top/chiloven/pulselink/java/device/PawPrintsMessage {
+}
+
+public final class top/chiloven/pulselink/java/device/PawPrintsMessage$Activated : java/lang/Record, top/chiloven/pulselink/java/device/PawPrintsMessage {
+	public fun <init> (III)V
+	public fun color ()I
+	public final fun equals (Ljava/lang/Object;)Z
+	public fun eventId ()I
+	public final fun hashCode ()I
+	public fun parameter ()I
+	public final fun toString ()Ljava/lang/String;
+}
+
+public final class top/chiloven/pulselink/java/device/PawPrintsMessage$Angles : java/lang/Record, top/chiloven/pulselink/java/device/PawPrintsMessage {
+	public fun <init> (IIIIII)V
+	public final fun equals (Ljava/lang/Object;)Z
+	public final fun hashCode ()I
+	public final fun toString ()Ljava/lang/String;
+	public fun xMax ()I
+	public fun xMin ()I
+	public fun yMax ()I
+	public fun yMin ()I
+	public fun zMax ()I
+	public fun zMin ()I
+}
+
+public final class top/chiloven/pulselink/java/device/PawPrintsMessage$Deactivated : java/lang/Record, top/chiloven/pulselink/java/device/PawPrintsMessage {
+	public fun <init> (II)V
+	public fun color ()I
+	public final fun equals (Ljava/lang/Object;)Z
+	public fun eventId ()I
+	public final fun hashCode ()I
+	public final fun toString ()Ljava/lang/String;
+}
+
+public final class top/chiloven/pulselink/java/device/PawPrintsMessage$DeviceInfo : java/lang/Record, top/chiloven/pulselink/java/device/PawPrintsMessage {
+	public fun <init> (III)V
+	public fun battery ()I
+	public fun color ()I
+	public fun deviceType ()I
+	public final fun equals (Ljava/lang/Object;)Z
+	public final fun hashCode ()I
+	public final fun toString ()Ljava/lang/String;
+}
+
+public final class top/chiloven/pulselink/java/device/PawPrintsMessage$Parameter : java/lang/Record, top/chiloven/pulselink/java/device/PawPrintsMessage {
+	public fun <init> (III)V
+	public fun color ()I
+	public final fun equals (Ljava/lang/Object;)Z
+	public fun eventId ()I
+	public final fun hashCode ()I
+	public fun parameter ()I
+	public final fun toString ()Ljava/lang/String;
+}
+
+public final class top/chiloven/pulselink/java/device/PawPrintsMessage$Sensor : java/lang/Record, top/chiloven/pulselink/java/device/PawPrintsMessage {
+	public fun <init> (IIIIIIII)V
+	public fun acceleration ()I
+	public fun button ()I
+	public fun color ()I
+	public final fun equals (Ljava/lang/Object;)Z
+	public final fun hashCode ()I
+	public fun sequence ()I
+	public final fun toString ()Ljava/lang/String;
+	public fun voltage ()I
+	public fun x ()I
+	public fun y ()I
+	public fun z ()I
 }
 
 public final class top/chiloven/pulselink/java/device/PawPrintsProbability : java/lang/Record {
@@ -423,6 +495,7 @@ public abstract interface class top/chiloven/pulselink/java/device/PawPrintsSess
 	public abstract fun configureProbability (ILjava/util/List;I)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun configureRandomReaction (IIIIIIIII)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun configureRawSensor (I)Ljava/util/concurrent/CompletableFuture;
+	public abstract fun messages ()Ljava/util/concurrent/Flow$Publisher;
 	public abstract fun noTrigger (I)Ljava/util/concurrent/CompletableFuture;
 	public abstract fun resetParameter ()Ljava/util/concurrent/CompletableFuture;
 	public abstract fun shoulderLight (I)Ljava/util/concurrent/CompletableFuture;

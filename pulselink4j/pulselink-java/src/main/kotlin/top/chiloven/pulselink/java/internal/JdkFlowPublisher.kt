@@ -3,11 +3,8 @@ package top.chiloven.pulselink.java.internal
 import java.util.concurrent.Executor
 import java.util.concurrent.Flow
 import java.util.concurrent.SubmissionPublisher
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow as CoroutineFlow
 
 internal class JdkFlowPublisher<T>(
@@ -24,7 +21,7 @@ internal class JdkFlowPublisher<T>(
     override fun subscribe(subscriber: Flow.Subscriber<in T>) {
         publisher.subscribe(subscriber)
         if (job == null) {
-            job = scope.launch {
+            job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 try {
                     val source = if (conflate) flow.conflate() else flow
                     source.collect { publisher.submit(it) }
@@ -32,9 +29,7 @@ internal class JdkFlowPublisher<T>(
                 } catch (_: CancellationException) {
                     publisher.close()
                 } catch (error: Throwable) {
-                    runCatching {
-                        publisher.closeExceptionally(error.toPulseLinkException())
-                    }
+                    publisher.closeExceptionally(error.toPulseLinkException())
                 }
             }
         }
@@ -44,7 +39,7 @@ internal class JdkFlowPublisher<T>(
     override fun close() {
         job?.cancel()
         job = null
-        runCatching { publisher.close() }
+        publisher.close()
     }
 
 }

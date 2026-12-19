@@ -13,7 +13,7 @@ class ProfileTest {
 
     private fun device(
         name: String?,
-        services: List<UUID> = listOf(control)
+        services: List<UUID> = listOf(control),
     ) =
         DiscoveredDevice(
             TransportDeviceId("dev"),
@@ -26,48 +26,48 @@ class ProfileTest {
     fun classifiesNamedDevices() {
         assertEquals(
             DeviceKind.CoyoteV3,
-            classify(device("47L121000"))
+            classify(device("47L121000")),
         )
         assertEquals(
             DeviceKind.Opossum,
-            classify(device("47L127000"))
+            classify(device("47L127000")),
         )
         assertEquals(
             DeviceKind.Civet,
-            classify(device("47L124000"))
+            classify(device("47L124000")),
         )
         assertEquals(
             DeviceKind.PawPrints,
-            classify(device("47L120100"))
+            classify(device("47L120100")),
         )
         assertEquals(
             DeviceKind.CoyoteV2,
             classify(
                 device(
                     "D-LAB ESTIM01",
-                    listOf(UUID.fromString("0000180b-0000-1000-8000-00805f9b34fb"))
-                )
-            )
+                    listOf(UUID.fromString("0000180b-0000-1000-8000-00805f9b34fb")),
+                ),
+            ),
         )
     }
 
     @Test
     fun unnamedControlServiceIsV3Candidate() {
         assertEquals(
-            DeviceKind.CoyoteV3,
-            classify(device(null))
+            DeviceKind.Unknown("unknown"),
+            classify(device(null)),
         )
         assertEquals(
             true,
-            COYOTE_V3.matches(device(null))
+            COYOTE_V3.matches(device(null)),
         )
         assertEquals(
             false,
-            OPOSSUM.matches(device(null))
+            OPOSSUM.matches(device(null)),
         )
         assertEquals(
             false,
-            COYOTE_V3.matches(device("47L124000"))
+            COYOTE_V3.matches(device("47L124000")),
         )
     }
 
@@ -75,11 +75,11 @@ class ProfileTest {
     fun profileFallbackFilters() {
         assertEquals(
             listOf("47L121000"),
-            COYOTE_V3.scanFilter().namePrefixes
+            COYOTE_V3.scanFilter().namePrefixes,
         )
         assertEquals(
             listOf(control),
-            COYOTE_V3.fallbackScanFilter().serviceUuids
+            COYOTE_V3.fallbackScanFilter().serviceUuids,
         )
     }
 

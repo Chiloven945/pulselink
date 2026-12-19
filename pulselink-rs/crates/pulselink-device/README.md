@@ -47,7 +47,8 @@ match session {
 
 ## Design
 
-- `DeviceClient::connect` classifies by BLE name first, then by service UUID.
+- `DeviceClient::connect` leaves unnamed devices advertising only the shared service `0x180C`
+  unclassified. Use `connect_coyote_v3` for a candidate from a targeted V3 scan.
 - `DeviceClient::scan_profile` retries with the profile service UUID when no named device is found,
   covering Coyote V3 privacy-broadcast firmware. An unnamed `0x180C` device is a V3 candidate, not a
   guaranteed identification; see [
@@ -56,6 +57,8 @@ match session {
 - Coyote V3 delegates to `pulselink-runtime`; it is not reimplemented here.
 - Sensor sessions expose typed methods (`pressure`, `snapshot`, trigger configuration) instead of
   pretending to be stimulators.
+- Call `start_pressure()` to receive Civet samples and `indicator(color, true)` to receive Opossum
+  button reports. Both streams require explicit activation after connecting.
 - Opossum display sync is sent only when the negotiated MTU can carry the 24-byte `0xB2` command.
 
 ## Feature flags

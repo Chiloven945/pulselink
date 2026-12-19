@@ -14,3 +14,7 @@ pub const Devices = socket.Devices;
 pub const OperationResult = socket.OperationResult;
 pub const DeviceSnapshot = socket.DeviceSnapshot;
 pub const Device = socket.Device;
+
+test {
+    @import("std").testing.refAllDecls(@This());
+}

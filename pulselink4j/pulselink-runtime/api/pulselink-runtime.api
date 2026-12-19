@@ -192,6 +192,7 @@ public final class top/chiloven/pulselink/runtime/CoyoteV3Session : java/lang/Au
 	public final fun setBalance (Ltop/chiloven/pulselink/runtime/CoyoteV3Balance;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setIntensity-T0PPeqs (Ltop/chiloven/pulselink/core/Channel;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setSoftLimit-T0PPeqs (Ltop/chiloven/pulselink/core/Channel;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun shutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun stop (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

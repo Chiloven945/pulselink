@@ -9,7 +9,7 @@ fn field(object: std.json.ObjectMap, key: []const u8) !Value {
     return object.get(key) orelse error.MissingField;
 }
 
-fn readVector(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
+pub fn readVector(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
     const prefixes = [_][]const u8{ "../spec/test-vectors/", "spec/test-vectors/", "../../spec/test-vectors/" };
     for (prefixes) |prefix| {
         const full = try std.fmt.allocPrint(allocator, "{s}{s}", .{ prefix, path });
@@ -163,6 +163,7 @@ fn runCoyoteCases(comptime path: []const u8) !void {
             try std.testing.expectEqual(@as(u16, @intCast((try field(expect_object, "interval_ms")).integer)), interval.value());
         } else {
             std.debug.print("unknown coyote vector kind: {s} ({s})\n", .{ kind, id });
+            return error.UnknownCase;
         }
     }
 }

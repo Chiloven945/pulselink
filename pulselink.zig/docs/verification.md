@@ -2,7 +2,9 @@
 
 ## Automated
 
-- `zig build test` — core, pattern, Coyote V3/V4 vectors, transport, runtime, device.
+- `zig build test` — all modules, six protocol families and mock GATT scenarios.
+- `zig build test-device` — discovery and device sessions. Use `-Dscenarios=/path/to/file.json` for
+  a custom replay.
 - `zig build check` — all public modules.
 - `zig build check -Dtarget=x86_64-windows` — Windows compile.
 - `zig build check -Dtarget=aarch64-macos` — macOS compile (BLE is an

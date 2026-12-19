@@ -2,13 +2,14 @@
 
 Zig implementation of the `pulselink` SDK for DG-LAB devices.
 
-This is the 0.1 implementation: Coyote V3 local BLE and the DG-LAB V4 WebSocket controller. macOS
-BLE is intentionally deferred.
+The SDK provides local BLE sessions for Coyote V2 and V3, PawPrints, Civet and Opossum,
+plus a DG-LAB V4 WebSocket controller.
 
 ## Status
 
 - Linux and Windows BLE through [Zig-BLE](https://github.com/AritoUser/Zig-BLE)
 - macOS BLE is deliberately unsupported in 0.1
+- Coyote V2 PWM, PawPrints triggers and sensors, Civet pressure and Opossum vibration
 - Coyote V3 B0/B1/BF/battery/frequency codecs
 - Coyote V3 session runtime with ACK, 100 ms scheduling, safety, and reconnect
 - DG-LAB V4 WebSocket controller through
@@ -28,7 +29,7 @@ BLE is intentionally deferred.
 | `pulselink_ws`        | DG-LAB V4 WebSocket controller                              |
 | `pulselink_core`      | domain types and state                                      |
 | `pulselink_pattern`   | pulse timelines and patterns                                |
-| `pulselink_protocol`  | sans-io Coyote V3 and V4 codecs                             |
+| `pulselink_protocol`  | wire codecs for five BLE device families and WebSocket V4                             |
 | `pulselink_transport` | local device SPI and mock backend                           |
 | `pulselink_runtime`   | Coyote V3 session actor                                     |
 | `pulselink_device`    | device profiles and client                                  |
@@ -75,6 +76,15 @@ pub fn main(init: std.process.Init) !void {
 
 `Backend` is blocking at the transport boundary. The runtime runs its own
 `std.Io` actor and does not expose Zig-BLE types.
+
+## Other device sessions
+
+Use `client.scanProfile` with `pl.profile.coyote_v2`, `pl.profile.paw_prints`,
+`pl.profile.civet` or `pl.profile.opossum`. Pass a selected result to
+`client.connectAccessory(io, device)` and defer `session.deinit(io)`. A session has one owner.
+Call `session.next(io)` to read its typed notifications and update the V2 wire levels or
+PawPrints battery. Enable Civet reporting with `reportPressure` and Opossum buttons with
+`indicator`. Use `shutdown` to await all stop writes and observe errors before freeing the link.
 
 ## WebSocket API notes
 

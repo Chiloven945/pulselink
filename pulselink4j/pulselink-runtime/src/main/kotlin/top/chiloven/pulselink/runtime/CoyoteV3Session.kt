@@ -34,9 +34,8 @@ public class CoyoteV3Session internal constructor(
     /** Session events. */
     public val events: SharedFlow<CoyoteV3Event> get() = core.events
 
-    internal suspend fun initialize() {
+    internal suspend fun initialize() =
         core.initialize()
-    }
 
     /** Sets an absolute intensity. */
     public suspend fun setIntensity(channel: Channel, intensity: Intensity): IntensityChange =
@@ -47,19 +46,17 @@ public class CoyoteV3Session internal constructor(
         core.intensityController.adjustIntensity(channel, delta)
 
     /** Updates the per-channel soft limit. */
-    public suspend fun setSoftLimit(channel: Channel, intensity: Intensity) {
+    public suspend fun setSoftLimit(channel: Channel, intensity: Intensity): Unit =
         core.intensityController.setSoftLimit(channel, intensity)
-    }
 
     /** Updates balance parameters. */
-    public suspend fun setBalance(balance: CoyoteV3Balance) {
+    public suspend fun setBalance(balance: CoyoteV3Balance): Unit =
         core.intensityController.setBalance(balance)
-    }
 
     /** Starts pattern playback. */
     public suspend fun play(
         pattern: Pattern,
-        options: PlayOptions = PlayOptions()
+        options: PlayOptions = PlayOptions(),
     ): PlayHandle =
         core.playbackController.play(pattern, options)
 
@@ -68,12 +65,13 @@ public class CoyoteV3Session internal constructor(
         core.playbackController.stop()
 
     /** Reconnects and reinitializes the session. */
-    public suspend fun reconnect() {
+    public suspend fun reconnect(): Unit =
         core.reconnectController.reconnect()
-    }
 
-    override fun close() {
+    public suspend fun shutdown(): Unit =
+        core.shutdown()
+
+    override fun close(): Unit =
         core.close()
-    }
 
 }

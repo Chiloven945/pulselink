@@ -7,6 +7,7 @@ import top.chiloven.pulselink.java.core.DeviceState
 import top.chiloven.pulselink.java.core.LocalEvent
 import top.chiloven.pulselink.java.device.CoyoteV2Session
 import top.chiloven.pulselink.pattern.PulseInterval
+import top.chiloven.pulselink.protocol.coyote.v2.CoyoteV2Intensity
 import top.chiloven.pulselink.protocol.coyote.v2.PwmPulse
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Flow
@@ -27,33 +28,38 @@ internal class CoyoteV2SessionAdapter(
     override fun states(): Flow.Publisher<DeviceState> =
         context.publisher(
             session.state.map { it.toJava() },
-            conflate = true
+            conflate = true,
         )
 
     override fun events(): Flow.Publisher<LocalEvent> =
         context.publisher(
             session.events.map { it.toJava() },
-            conflate = false
+            conflate = false,
         )
 
     override fun setIntensity(channel: Channel, intensity: Int): CompletableFuture<Void> =
         context.futureVoid {
             session.setIntensity(
                 channel.toKotlin(),
-                Intensity.of(intensity)
+                Intensity.of(intensity),
             )
+        }
+
+    override fun setWireIntensity(channel: Channel, intensity: Int): CompletableFuture<Void> =
+        context.futureVoid {
+            session.setWireIntensity(channel.toKotlin(), CoyoteV2Intensity.of(intensity))
         }
 
     override fun setPulse(
         channel: Channel,
         x: Int,
         y: Int,
-        z: Int
+        z: Int,
     ): CompletableFuture<Void> =
         context.futureVoid {
             session.setPulse(
                 channel.toKotlin(),
-                PwmPulse(x, y, z)
+                PwmPulse(x, y, z),
             )
         }
 
@@ -61,7 +67,7 @@ internal class CoyoteV2SessionAdapter(
         context.futureVoid {
             session.setPulse(
                 channel.toKotlin(),
-                PulseInterval.of(milliseconds)
+                PulseInterval.of(milliseconds),
             )
         }
 

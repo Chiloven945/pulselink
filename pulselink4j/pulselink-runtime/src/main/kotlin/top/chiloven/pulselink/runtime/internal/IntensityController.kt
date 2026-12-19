@@ -8,70 +8,80 @@ import top.chiloven.pulselink.runtime.IntensityChange
 import top.chiloven.pulselink.runtime.RuntimeException
 import top.chiloven.pulselink.transport.GattCharacteristic
 import top.chiloven.pulselink.transport.WriteMode
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal class IntensityController(private val core: SessionCore) {
 
-    suspend fun setIntensity(channel: Channel, intensity: Intensity): IntensityChange {
-        core.checkOpen()
-        val limit = core.config.safety.maxIntensity[channel]
-        if (intensity.value > limit.value) {
-            throw RuntimeException.SafetyLimit("intensity ${intensity.value} exceeds ${limit.value}")
+    private val changes = Mutex()
+
+    suspend fun setIntensity(channel: Channel, intensity: Intensity): IntensityChange =
+        changes.withLock { send(channel, intensity, IntensityOp.Set(intensity)) }
+
+    suspend fun adjustIntensity(channel: Channel, delta: IntensityDelta): IntensityChange =
+        changes.withLock {
+            core.checkOpen()
+            val maxDelta = core.config.safety.maxDelta?.get(channel)
+            if (maxDelta != null && delta.magnitude() > maxDelta.magnitude()) {
+                throw RuntimeException.SafetyLimit("delta ${delta.value} exceeds ${maxDelta.value}")
+            }
+            val current = core.currentState().common.channel(channel).intensity.valueOrNull()
+                ?: throw RuntimeException.NotReady()
+            val target = Intensity.of((current.value + delta.value).coerceIn(0, 200))
+            val amount = Intensity.of(delta.magnitude())
+            val op = when {
+                delta.value > 0 -> IntensityOp.Increase(amount)
+                delta.value < 0 -> IntensityOp.Decrease(amount)
+                else -> IntensityOp.Keep
+            }
+            send(channel, target, op)
         }
 
+    private suspend fun send(
+        channel: Channel,
+        target: Intensity,
+        operation: IntensityOp,
+    ): IntensityChange {
+        core.checkOpen()
+        val limit = minOf(
+            core.config.safety.maxIntensity[channel],
+            settingsOrThrow().softLimit[channel],
+        )
+        if (target > limit) throw RuntimeException.SafetyLimit("intensity $target exceeds $limit")
         val ops = when (channel) {
-            Channel.A -> StereoIntensityOp(
-                IntensityOp.Set(intensity),
-                IntensityOp.Keep
-            )
-
-            Channel.B -> StereoIntensityOp(
-                IntensityOp.Keep,
-                IntensityOp.Set(intensity)
-            )
+            Channel.A -> StereoIntensityOp(operation, IntensityOp.Keep)
+            Channel.B -> StereoIntensityOp(IntensityOp.Keep, operation)
         }
-        core.b0Writer.send(ops, StereoWaveform.silent())
-        return IntensityChange(channel, intensity, intensity)
+        val reply = try {
+            checkNotNull(core.b0Writer.send(ops, StereoWaveform.silent()))
+        } catch (error: RuntimeException.AckTimeout) {
+            core.updateState { state ->
+                val channels = state.common.channels
+                val unknown = channels[channel].copy(intensity = Observed.Unknown)
+                val next = when (channel) {
+                    Channel.A -> channels.copy(a = unknown)
+                    Channel.B -> channels.copy(b = unknown)
+                }
+                state.copy(common = state.common.copy(channels = next).touch())
+            }
+            throw error
+        }
+        return IntensityChange(channel, target, reply.intensity[channel])
     }
 
-    suspend fun adjustIntensity(channel: Channel, delta: IntensityDelta): IntensityChange {
+    suspend fun setSoftLimit(channel: Channel, intensity: Intensity) = changes.withLock {
         core.checkOpen()
-        val maxDelta = core.config.safety.maxDelta?.get(channel)
-        if (maxDelta != null && delta.magnitude() > maxDelta.magnitude()) {
-            throw RuntimeException.SafetyLimit("delta ${delta.value} exceeds ${maxDelta.value}")
-        }
-
-        val current = core.currentState()
-                .common.channel(channel)
-                .intensity.valueOrNull()
-            ?: Intensity.MIN
-        val requested = current.value + delta.value
-        val applied = Intensity.of(requested.coerceIn(0, 200))
-        return setIntensity(channel, applied)
-    }
-
-    suspend fun setSoftLimit(channel: Channel, intensity: Intensity) {
-        core.checkOpen()
-        val settings = settingsOrThrow()
+        val (softLimit, frequencyBalance, intensityBalance) = settingsOrThrow()
         val soft = when (channel) {
-            Channel.A -> settings.softLimit.copy(a = intensity)
-            Channel.B -> settings.softLimit.copy(b = intensity)
+            Channel.A -> softLimit.copy(a = intensity)
+            Channel.B -> softLimit.copy(b = intensity)
         }
-        writeBf(
-            soft,
-            settings.frequencyBalance,
-            settings.intensityBalance
-        )
+        writeBf(soft, frequencyBalance, intensityBalance)
     }
 
-    suspend fun setBalance(balance: CoyoteV3Balance) {
+    suspend fun setBalance(balance: CoyoteV3Balance) = changes.withLock {
         core.checkOpen()
-        val settings = settingsOrThrow()
-        writeBf(
-            settings.softLimit,
-            balance.frequency,
-            balance.intensity
-        )
+        writeBf(settingsOrThrow().softLimit, balance.frequency, balance.intensity)
     }
 
     private suspend fun writeBf(
@@ -82,29 +92,21 @@ internal class IntensityController(private val core: SessionCore) {
         val command = BfCommand(
             soft,
             frequency,
-            intensity
+            intensity,
         )
         core.writeMutex.withLock {
+            core.checkOpen()
             core.link.write(
                 GattCharacteristic(
                     SERVICE_CONTROL,
-                    CHAR_WRITE
+                    CHAR_WRITE,
                 ),
                 command.encode(),
-                WriteMode.Auto
+                WriteMode.Auto,
             )
         }
-        core.updateState {
-            it.copy(
-                settings = Observed.Known(
-                    CoyoteV3Settings(
-                        soft,
-                        frequency,
-                        intensity
-                    )
-                ),
-            )
-        }
+        core.applySettings(CoyoteV3Settings(soft, frequency, intensity))
+        core.tryEmit(top.chiloven.pulselink.runtime.CoyoteV3Event.Device(DeviceEvent.SettingsChanged))
     }
 
     private fun settingsOrThrow(): CoyoteV3Settings =

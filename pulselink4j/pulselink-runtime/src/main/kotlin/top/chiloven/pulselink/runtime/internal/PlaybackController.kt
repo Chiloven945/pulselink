@@ -17,14 +17,13 @@ internal class PlaybackController(private val core: SessionCore) {
 
     suspend fun play(
         pattern: Pattern,
-        options: PlayOptions = PlayOptions()
+        options: PlayOptions = PlayOptions(),
     ): PlayHandle = core.playbackLock.withLock {
         core.checkOpen()
         if (core.playJob != null && !options.replace) throw RuntimeException.Busy()
-        core.playJob?.cancel()
-        core.playHandle?.finish(PlayEndReason.Replaced)
+        finishCurrent(PlayEndReason.Replaced)
         val id = PatternId(++core.nextPatternId)
-        val handle = PlayHandle(id)
+        val handle = PlayHandle(id, ::stopPlayback)
         core.playId = id
         core.playHandle = handle
         core.updateState {
@@ -33,25 +32,25 @@ internal class PlaybackController(private val core: SessionCore) {
                     id,
                     Duration.ZERO,
                     0,
-                    pattern.looped
-                )
+                    pattern.looped,
+                ),
             )
         }
         core.tryEmit(CoyoteV3Event.PatternStarted(id))
-        core.playJob = core.scope.launch {
+        core.playJob = core.scope.launch(start = CoroutineStart.LAZY) {
             val cursor = PatternCursor(pattern)
             var elapsed = Duration.ZERO
             try {
                 while (true) {
-                    val frame = cursor.currentFrame()
+                    val (a, b) = cursor.currentFrame()
                     core.b0Writer.send(
                         StereoIntensityOp(
                             IntensityOp.Keep,
-                            IntensityOp.Keep
+                            IntensityOp.Keep,
                         ),
                         StereoWaveform(
-                            frame.a.toWave(),
-                            frame.b.toWave()
+                            a.toWave(),
+                            b.toWave(),
                         ),
                         awaitAck = false,
                     )
@@ -61,55 +60,76 @@ internal class PlaybackController(private val core: SessionCore) {
                                 id,
                                 elapsed,
                                 cursor.frameIndex,
-                                pattern.looped
+                                pattern.looped,
                             ),
                         )
                     }
-                    if (!cursor.advance()) {
-                        handle.finish(PlayEndReason.Completed)
-                        core.emit(CoyoteV3Event.PatternFinished(id, PlayEndReason.Completed))
-                        break
-                    }
                     delay(core.config.tickInterval)
                     elapsed += core.config.tickInterval
+                    if (!cursor.advance()) break
                 }
-            } catch (error: Throwable) {
+                core.playbackLock.withLock { finish(id, PlayEndReason.Completed) }
+            } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                handle.finish(PlayEndReason.Failed)
-                core.emit(CoyoteV3Event.PatternFinished(id, PlayEndReason.Failed))
+                if (core.closed) return@launch
+                core.playbackLock.withLock { finish(id, PlayEndReason.Failed) }
             }
-            core.playJob = null
-            core.playId = null
         }
+        core.playJob?.start()
         handle
     }
 
-    suspend fun stop(): StopOutcome {
-        core.checkOpen()
-        core.playJob?.cancelAndJoin()
+    private fun finish(id: PatternId, reason: PlayEndReason) {
+        if (core.playId != id) return
+        val handle = core.playHandle
         core.playJob = null
         core.playId = null
-        core.playHandle?.finish(PlayEndReason.Stopped)
-        val acknowledged = try {
-            core.b0Writer.send(
-                StereoIntensityOp(
-                    IntensityOp.Set(Intensity.MIN),
-                    IntensityOp.Set(Intensity.MIN)
-                ),
-                StereoWaveform.silent(),
-            )
-            true
-        } catch (_: Throwable) {
-            currentCoroutineContext().ensureActive()
-            false
-        }
-        return StopOutcome(
-            acknowledged,
-            ChannelMap(
-                Observed.Known(Intensity.MIN),
-                Observed.Known(Intensity.MIN),
-            ),
-        )
+        core.playHandle = null
+        core.updateState { it.copy(pattern = null) }
+        handle?.finish(reason)
+        core.tryEmit(CoyoteV3Event.PatternFinished(id, reason))
     }
+
+    private suspend fun finishCurrent(reason: PlayEndReason) {
+        val id = core.playId ?: return
+        core.playJob?.cancelAndJoin()
+        finish(id, reason)
+    }
+
+    suspend fun cancel(reason: PlayEndReason) =
+        core.playbackLock.withLock { finishCurrent(reason) }
+
+    private suspend fun stopPlayback(id: PatternId) {
+        core.playbackLock.withLock {
+            if (core.playId != id) return
+            finishCurrent(PlayEndReason.Stopped)
+            core.b0Writer.send(
+                StereoIntensityOp(IntensityOp.Keep, IntensityOp.Keep),
+                StereoWaveform.silent(),
+                awaitAck = false,
+            )
+        }
+    }
+
+    suspend fun stop(): StopOutcome =
+        core.playbackLock.withLock {
+            core.checkOpen()
+            finishCurrent(PlayEndReason.Stopped)
+            val reply = try {
+                core.b0Writer.send(
+                    StereoIntensityOp(
+                        IntensityOp.Set(Intensity.MIN),
+                        IntensityOp.Set(Intensity.MIN),
+                    ),
+                    StereoWaveform.silent(),
+                )
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                null
+            }
+            val levels: ChannelMap<Observed<Intensity>> = reply?.intensity?.map { Observed.Known(it) }
+                ?: ChannelMap(Observed.Unknown, Observed.Unknown)
+            StopOutcome(reply != null, levels)
+        }
 
 }

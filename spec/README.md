@@ -1,7 +1,7 @@
 # pulselink protocol specification
 
-This directory is the shared source of truth for protocol facts and cross-language test vectors used
-by the Rust (`pulselink-rs`) and JVM (`pulselink4j`) implementations of `pulselink`.
+Rust, Kotlin/JVM, .NET and Zig share the wire protocols, packet vectors and GATT scenarios in this
+directory.
 
 ## Contents
 
@@ -13,6 +13,8 @@ protocols/
   opossum/
   paw-prints/
   websocket-v4/
+scenarios/
+  gatt.json
 test-vectors/
   coyote-v2/
   coyote-v3/
@@ -22,19 +24,11 @@ test-vectors/
   websocket-v4/
 ```
 
-## Implementations
+## Running the shared tests
 
-| Implementation | Language                    | Status                                                  |
-|----------------|-----------------------------|---------------------------------------------------------|
-| `pulselink-rs` | Rust                        | `0.1.0` published; device and relay support in progress |
-| `pulselink4j`  | Kotlin/JVM + Java extension | J0-J9 complete                                          |
-
-Both implementations:
-
-- treat this directory as canonical;
-- keep protocol crates/modules sans-io;
-- consume the same JSON test vectors;
-- publish only their own language artifacts.
+From the repository root run `bash tools/harness.sh vectors all` for the codecs and
+`bash tools/harness.sh gatt all` for mock device sessions. The [testing guide](../docs/testing.md)
+describes the scenario format and SDK selectors.
 
 ## Licensing
 
@@ -77,10 +71,8 @@ cd pulselink-rs
 git diff --exit-code
 ```
 
-JVM:
-
-- `pulselink-protocol` test source sets read `spec/test-vectors` during development;
-- published jars do not include the specification;
-- CI verifies the test-resource copy matches this directory.
+Gradle reads the canonical files as test resources. The .NET test project copies them to the test
+output directory. Zig reads them at test time. The GATT runners all use `scenarios/gatt.json`
+directly or through their test resources.
 
 Do not fabricate vectors for a protocol that has not been implemented and verified.

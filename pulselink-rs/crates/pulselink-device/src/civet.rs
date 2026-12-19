@@ -29,23 +29,11 @@ impl CivetSession {
             shared.set_battery(BatteryState::new(level));
         }
 
-        shared
-            .link
-            .write(
-                CHAR_WRITE,
-                &Command50 {
-                    color: 1,
-                    start: true,
-                }
-                .encode(),
-                WriteMode::Auto,
-            )
-            .await?;
-
         let pressure = Arc::new(Mutex::new(Observed::Unknown));
         let pressure_events = Arc::clone(&shared);
         let pressure_state = Arc::clone(&pressure);
-        shared.spawn_pump(CHAR_NOTIFY, move |bytes| match D0Message::decode(bytes) {
+        let stream = shared.subscribe_required(CHAR_NOTIFY).await?;
+        shared.spawn_pump(stream, move |bytes| match D0Message::decode(bytes) {
             Ok(message) => {
                 *pressure_state
                     .lock()
@@ -57,12 +45,14 @@ impl CivetSession {
             Err(error) => pressure_events.emit(LocalEvent::Error(error.to_string())),
         });
 
-        let battery_events = Arc::clone(&shared);
-        shared.spawn_pump(CHAR_BATTERY, move |bytes| {
-            if let Ok(level) = decode_battery(bytes) {
-                battery_events.set_battery(BatteryState::new(level));
-            }
-        });
+        if let Ok(stream) = shared.link.subscribe(CHAR_BATTERY).await {
+            let battery_events = Arc::clone(&shared);
+            shared.spawn_pump(stream, move |bytes| {
+                if let Ok(level) = decode_battery(bytes) {
+                    battery_events.set_battery(BatteryState::new(level));
+                }
+            });
+        }
 
         shared.set_connection(pulselink_core::ConnectionState::Ready);
         Ok(Self { shared, pressure })
@@ -94,21 +84,22 @@ impl CivetSession {
 
     /// Starts pressure reporting.
     pub async fn start_pressure(&self) -> Result<(), DeviceError> {
-        self.send_command50(true).await
+        self.report_pressure(true, 0).await
     }
 
     /// Stops pressure reporting.
     pub async fn stop_pressure(&self) -> Result<(), DeviceError> {
-        self.send_command50(false).await
+        self.report_pressure(false, 0).await
     }
 
-    async fn send_command50(&self, start: bool) -> Result<(), DeviceError> {
-        self.shared.ensure_open()?;
+    /// Configures the pressure stream and indicator color.
+    pub async fn report_pressure(&self, start: bool, color: u8) -> Result<(), DeviceError> {
+        let _guard = self.shared.begin_write().await?;
         self.shared
             .link
             .write(
                 CHAR_WRITE,
-                &Command50 { color: 1, start }.encode(),
+                &Command50 { color, start }.encode(),
                 WriteMode::Auto,
             )
             .await?;
@@ -134,7 +125,7 @@ impl CivetSession {
     }
 
     async fn send_command66(&self, command: Command66) -> Result<(), DeviceError> {
-        self.shared.ensure_open()?;
+        let _guard = self.shared.begin_write().await?;
         self.shared
             .link
             .write(CHAR_WRITE, &command.encode()?, WriteMode::Auto)
@@ -153,7 +144,11 @@ impl CivetSession {
 
     /// Stops reporting and disconnects.
     pub async fn shutdown(&self) -> Result<(), DeviceError> {
-        let _ = self.send_command50(false).await;
-        self.shared.shutdown().await
+        let stop = Command50 {
+            color: 0,
+            start: false,
+        }
+        .encode();
+        self.shared.shutdown(&[(CHAR_WRITE, &stop)]).await
     }
 }

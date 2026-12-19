@@ -3,6 +3,7 @@ package top.chiloven.pulselink.device.internal
 import top.chiloven.pulselink.transport.GattCharacteristic
 import java.util.*
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -14,7 +15,7 @@ internal class SessionNotifications(
 ) {
 
     fun subscribe(scope: CoroutineScope): Job =
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             base.link.subscribe(GattCharacteristic(service, characteristic))
                     .collect { bytes ->
                         decoder(base, bytes)

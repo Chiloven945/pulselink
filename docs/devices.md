@@ -1,53 +1,40 @@
 # Local device support
 
-This is the shared support matrix for every currently documented DG-LAB device. The Rust and JVM
-implementations both follow this matrix; `pulselink-ble`/`pulselink4j` keep the BLE transport layer
-protocol-agnostic, while each implementation's device layer owns profiles, commands, notifications,
-and per-device sessions.
+Rust, Kotlin/JVM, .NET and Zig use the same [protocol vectors](../spec/test-vectors/) and
+[mock GATT scenarios](../spec/scenarios/gatt.json). The Java facade delegates to Kotlin. Run
+`bash tools/harness.sh gatt all` to compare the six profiles.
 
-## Support matrix
-
-| Device         | BLE name        | Session            | Status             |
-|----------------|-----------------|--------------------|--------------------|
-| Coyote V2      | `D-LAB ESTIM01` | `CoyoteV2Session`  | codec + mock tests |
-| Coyote V3      | `47L121000`     | `CoyoteV3Session`  | 0.1.0 + runtime    |
-| PawPrints V1.1 | `47L120300`     | `PawPrintsSession` | codec + mock tests |
-| PawPrints V1.0 | `47L120100`     | `PawPrintsSession` | codec + mock tests |
-| Civet V1       | `47L124000`     | `CivetSession`     | codec + mock tests |
-| Opossum V1     | `47L127000`     | `OpossumSession`   | codec + mock tests |
-
-Status values describe the Rust implementation. JVM parity is tracked in
-[`pulselink4j/ROADMAP.md`](../pulselink4j/ROADMAP.md); JVM transport/BLE are implemented, while
-device sessions and runtime integration are J5.
+| Device         | BLE name        | Harness selector | Commands covered by shared replay                             |
+|----------------|-----------------|------------------|---------------------------------------------------------------|
+| Coyote V2      | `D-LAB ESTIM01` | `v2`             | 11-bit intensity, both pulse channels, shutdown               |
+| Coyote V3      | `47L121000`     | `v3`             | BF settings, absolute and relative B0, B1 feedback, stop      |
+| PawPrints V1.1 | `47L120300`     | `paw11`          | No trigger, raw sensor, light, angle detection, reset         |
+| PawPrints V1.0 | `47L120100`     | `paw10`          | No trigger and flashing light                                 |
+| Civet V1       | `47L124000`     | `civet`          | Pressure reporting, orientation, reset, shutdown              |
+| Opossum V1     | `47L127000`     | `opossum`        | Button reports, per-channel vibration and intensity, shutdown |
 
 Real-device verification is tracked in [`hardware-matrix.md`](hardware-matrix.md). Until a row is
 verified there, the support level is codec/mock only.
 
 ## Discovery
 
-`DeviceClient::connect` classifies by BLE name first, then by service UUID. This is required because
-Coyote V3, PawPrints, Civet, and Opossum all use service
-`0x180C`.
-
-`DeviceProfile::scan_filter()` produces the matching name-prefix/service filter.
-
-## Coyote V3 privacy broadcast
-
-Recent firmware can omit the `47L121000` name while keeping the `0x180C` GATT service.
-`DeviceClient::scan_profile` first scans by name and then retries with the profile service UUID, so
-an unnamed `0x180C` device is offered as a Coyote V3 candidate. This is a fallback, not a
-replacement for the official public-broadcast switch procedure. See [
-`coyote-v3-privacy-broadcast.md`](coyote-v3-privacy-broadcast.md).
+All four SDKs classify named devices by prefix. An unnamed advertisement with service
+`0x180B` can identify a V2. Service `0x180C` is shared by V3, PawPrints, Civet and Opossum. Only a
+targeted V3 scan offers unnamed `0x180C` candidates. Use the V3 connection method for those
+candidates. The generic classifier leaves them unknown. Reconnection keeps the original device
+identifier. See [V3 privacy broadcast](coyote-v3-privacy-broadcast.md).
 
 ## Coyote V2
 
-- Service `0x180B`; intensity `0x1504`; pulses `0x1505`/`0x1506`.
+- Service `0x180B` uses `0x1504` for intensity, `0x1505` for A and `0x1506` for B.
 - 24-bit little-endian bitfields.
 - Intensity `0..2047`; use `CoyoteV2Intensity`, not Coyote V3's `Intensity`.
 - 3-byte `[X, Y, Z]` pulse parameters, valid for 100 ms.
 - No B0/B1/BF or ACK. Use PWM_AB2 notifications to observe physical changes.
 
 ## Opossum
+
+Enable button reports with the indicator command after connecting.
 
 - `0x50` indicator/button reporting.
 - `0xB0` 20-byte dual-channel vibration frames; 4 bytes per channel, every 25 ms.
@@ -56,6 +43,8 @@ replacement for the official public-broadcast switch procedure. See [
 - Notifications: `0xB3` intensity, `0xD0` button bitmask.
 
 ## Civet
+
+Start reporting explicitly after connecting. The session stops it during shutdown.
 
 - `0x50` starts/stops pressure reporting.
 - `0x66` resets pressure and sets display orientation.
@@ -71,7 +60,7 @@ replacement for the official public-broadcast switch procedure. See [
 
 ## V4 remote devices
 
-Typed snapshots are available without a new wire protocol:
+The Rust client exposes typed snapshots.
 
 ```rust
 use pulselink::ws::TypedRemoteSnapshot;
@@ -91,6 +80,7 @@ Coyote V2 remote devices use V4 pulse version 2 (3-byte frames); Coyote V3 and O
 
 - Never use `Intensity` (0..200) as a Coyote V2 wire intensity.
 - Device drivers do not automatically restore output after reconnect.
+- V2 shutdown clears intensity and both pulse characteristics. PawPrints restores no trigger.
 - Opossum shutdown writes zero vibration and zero intensity.
 - Civet shutdown stops pressure reporting.
 - Hardware tests are opt-in with `PULSELINK_HW=1`; output additionally requires

@@ -23,3 +23,7 @@ pub const CoyoteV3Event = event.CoyoteV3Event;
 pub const Session = session.Session;
 pub const Result = session.Result;
 pub const RequestId = session.RequestId;
+
+test {
+    @import("std").testing.refAllDecls(@This());
+}

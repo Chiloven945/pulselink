@@ -3,7 +3,14 @@
 //! Canonical vectors live in `spec/test-vectors/`. The copies under
 //! `tests/vectors/` are synchronized by `scripts/sync-vectors.sh`.
 
-#![cfg(any(feature = "coyote-v3", feature = "socket-v4"))]
+#![cfg(any(
+    feature = "coyote-v3",
+    feature = "socket-v4",
+    feature = "paw-prints",
+    feature = "civet",
+    feature = "opossum",
+    feature = "coyote-v2"
+))]
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,7 +33,13 @@ fn load(json: &str) -> VectorFile {
     serde_json::from_str(json).expect("valid vector file")
 }
 
-#[cfg(feature = "coyote-v3")]
+#[cfg(any(
+    feature = "coyote-v3",
+    feature = "coyote-v2",
+    feature = "paw-prints",
+    feature = "civet",
+    feature = "opossum"
+))]
 fn hex_decode(input: &str) -> Vec<u8> {
     assert_eq!(input.len() % 2, 0, "hex input must contain full bytes");
     input
@@ -46,7 +59,13 @@ fn hex_decode(input: &str) -> Vec<u8> {
         .collect()
 }
 
-#[cfg(feature = "coyote-v3")]
+#[cfg(any(
+    feature = "coyote-v3",
+    feature = "coyote-v2",
+    feature = "paw-prints",
+    feature = "civet",
+    feature = "opossum"
+))]
 fn hex_encode(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
 
@@ -57,7 +76,13 @@ fn hex_encode(bytes: &[u8]) -> String {
     output
 }
 
-#[cfg(feature = "coyote-v3")]
+#[cfg(any(
+    feature = "coyote-v3",
+    feature = "coyote-v2",
+    feature = "paw-prints",
+    feature = "civet",
+    feature = "opossum"
+))]
 fn expect_error(case: &Case) -> bool {
     case.expect
         .get("error")
@@ -65,12 +90,18 @@ fn expect_error(case: &Case) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(feature = "coyote-v3")]
+#[cfg(any(
+    feature = "coyote-v3",
+    feature = "coyote-v2",
+    feature = "paw-prints",
+    feature = "civet",
+    feature = "opossum"
+))]
 fn value_u8(value: &Value, key: &str) -> u8 {
     u8::try_from(value[key].as_u64().expect("u8 value")).expect("u8 range")
 }
 
-#[cfg(feature = "coyote-v3")]
+#[cfg(any(feature = "coyote-v3", feature = "coyote-v2"))]
 fn value_u16(value: &Value, key: &str) -> u16 {
     u16::try_from(value[key].as_u64().expect("u16 value")).expect("u16 range")
 }
@@ -495,4 +526,157 @@ fn run_websocket_v4_case(case: &Case) {
         }
         other => panic!("unknown V4 vector kind: {other}"),
     }
+}
+
+#[cfg(any(
+    feature = "coyote-v2",
+    feature = "civet",
+    feature = "opossum",
+    feature = "paw-prints"
+))]
+fn device_cases(
+    file: &str,
+    run: impl Fn(&Case) -> Result<Value, pulselink_protocol::ProtocolError>,
+) {
+    let vectors = load(file);
+    assert_eq!(vectors.version, 1);
+    for case in vectors.cases {
+        match run(&case) {
+            Ok(actual) => assert_eq!(actual, case.expect, "{}", case.id),
+            Err(error) => assert!(expect_error(&case), "{}: {error}", case.id),
+        }
+    }
+}
+
+#[cfg(feature = "coyote-v2")]
+#[test]
+fn coyote_v2_vectors() {
+    use pulselink_protocol::coyote::v2::{CoyoteV2Intensity, PwmAb2, PwmPulse};
+    device_cases(include_str!("vectors/coyote-v2/pwm.json"), |case| {
+        let input = &case.input;
+        let bytes = match case.kind.as_str() {
+            "v2.intensity" => {
+                let pair = PwmAb2 {
+                    a: CoyoteV2Intensity::new(value_u16(input, "a"))?,
+                    b: CoyoteV2Intensity::new(value_u16(input, "b"))?,
+                };
+                assert_eq!(PwmAb2::decode(&pair.encode())?, pair);
+                pair.encode()
+            }
+            "v2.pulse" => {
+                let pulse = PwmPulse::new(
+                    value_u8(input, "x"),
+                    value_u16(input, "y"),
+                    value_u8(input, "z"),
+                )?;
+                assert_eq!(PwmPulse::decode(&pulse.encode())?, pulse);
+                pulse.encode()
+            }
+            "v2.intensity.decode" => {
+                PwmAb2::decode(&hex_decode(input["hex"].as_str().expect("hex")))?.encode()
+            }
+            "v2.pulse.decode" => {
+                PwmPulse::decode(&hex_decode(input["hex"].as_str().expect("hex")))?.encode()
+            }
+            other => panic!("unhandled vector {other}"),
+        };
+        Ok(serde_json::json!({"hex":hex_encode(&bytes)}))
+    });
+}
+
+#[cfg(feature = "civet")]
+#[test]
+fn civet_vectors() {
+    use pulselink_protocol::civet::{Command50, D0Message};
+    use serde_json::json;
+    device_cases(include_str!("vectors/civet/pressure.json"), |case| {
+        let input = &case.input;
+        Ok(match case.kind.as_str() {
+            "civet.report" => {
+                let packet = Command50 {
+                    color: value_u8(input, "color"),
+                    start: input["enabled"].as_bool().expect("enabled"),
+                };
+                json!({"hex":hex_encode(&packet.encode())})
+            }
+            "civet.pressure" => {
+                let msg = D0Message::decode(&hex_decode(input["hex"].as_str().expect("hex")))?;
+                json!({"color":msg.color, "centi_kpa":msg.pressure.as_centi_kpa()})
+            }
+            other => panic!("unhandled vector {other}"),
+        })
+    });
+}
+
+#[cfg(feature = "opossum")]
+#[test]
+fn opossum_vectors() {
+    use pulselink_protocol::opossum::{B0, B2, B3Message, D0Message};
+    use serde_json::json;
+    device_cases(include_str!("vectors/opossum/packets.json"), |case| {
+        let input = &case.input;
+        let raw = || hex_decode(input["hex"].as_str().expect("hex"));
+        Ok(match case.kind.as_str() {
+            "opossum.vibrate" => {
+                let packet = B0 {
+                    a: serde_json::from_value(input["a"].clone()).expect("samples"),
+                    b: serde_json::from_value(input["b"].clone()).expect("samples"),
+                };
+                json!({"hex":hex_encode(&packet.encode()?)})
+            }
+            "opossum.display" => {
+                let packet = B2 {
+                    a: value_u8(input, "a"),
+                    b: value_u8(input, "b"),
+                };
+                json!({"hex":hex_encode(&packet.encode()?)})
+            }
+            "opossum.buttons" => {
+                let msg = D0Message::decode(&raw())?;
+                json!({"sequence":msg.sequence,"buttons":msg.buttons.bits()})
+            }
+            "opossum.intensity" => {
+                let msg = B3Message::decode(&raw())?;
+                json!({"a":msg.a,"b":msg.b})
+            }
+            other => panic!("unhandled vector {other}"),
+        })
+    });
+}
+
+#[cfg(feature = "paw-prints")]
+#[test]
+fn paw_prints_vectors() {
+    use pulselink_protocol::paw_prints::{Command50, Message};
+    use serde_json::json;
+    device_cases(include_str!("vectors/paw-prints/messages.json"), |case| {
+        let input = &case.input;
+        let kind = case.kind.as_str();
+        if matches!(kind, "paw.none" | "paw.raw") {
+            let color = value_u8(input, "color");
+            let cmd = if kind == "paw.none" {
+                Command50::no_trigger(color)
+            } else {
+                Command50::raw_sensor(color)
+            };
+            return Ok(json!({"hex":hex_encode(cmd.as_bytes())}));
+        }
+        let msg = Message::decode(&hex_decode(input["hex"].as_str().expect("hex")))?;
+        Ok(match (kind, msg) {
+            ("paw.info", Message::Info(m)) => {
+                json!({"color":m.color,"type":m.device_type,"battery":m.battery})
+            }
+            ("paw.activated", Message::Activated(m)) => {
+                json!({"color":m.color,"event":m.event_id,"parameter":m.parameter})
+            }
+            ("paw.sensor", Message::Sensor(m)) => json!({
+                "color":m.color, "sequence":m.sequence, "button":m.button, "acceleration":m.acceleration,
+                "x":m.x, "y":m.y, "z":m.z, "voltage":m.voltage
+            }),
+            ("paw.angles", Message::Angles(m)) => {
+                json!({"degrees":[m.x.0,m.x.1,m.y.0,m.y.1,m.z.0,m.z.1]})
+            }
+            _ => panic!("unexpected notification for {kind}"),
+        })
+    });
 }

@@ -32,9 +32,26 @@ internal class CoyoteV3SessionImpl(
             session.state.collect { state.value = it.common }
         }
         sessionScope.launch {
-            session.events.collect {
-                if (it is CoyoteV3Event.Device) {
-                    events.emit(LocalEvent.SensorData)
+            session.events.collect { event ->
+                if (event is CoyoteV3Event.Device) {
+                    val local = when (val change = event.event) {
+                        is DeviceEvent.ConnectionChanged ->
+                            LocalEvent.ConnectionChanged(change.state)
+
+                        is DeviceEvent.BatteryChanged ->
+                            LocalEvent.BatteryChanged(change.battery)
+
+                        is DeviceEvent.IntensityChanged ->
+                            change.intensity.valueOrNull()?.let {
+                                LocalEvent.IntensityChanged(change.channel, it)
+                            }
+
+                        is DeviceEvent.Error ->
+                            LocalEvent.Error(change.message)
+
+                        else -> null
+                    }
+                    if (local != null) events.emit(local)
                 }
             }
         }
@@ -46,7 +63,7 @@ internal class CoyoteV3SessionImpl(
 
     suspend fun adjustIntensity(
         channel: Channel,
-        delta: IntensityDelta
+        delta: IntensityDelta,
     ) {
         session.adjustIntensity(channel, delta)
     }
@@ -59,10 +76,13 @@ internal class CoyoteV3SessionImpl(
         session.stop()
     }
 
-    suspend fun reconnect(): Unit = session.reconnect()
+    suspend fun reconnect() =
+        session.reconnect()
 
     suspend fun shutdown() {
-        session.close()
+        session.shutdown()
+        state.value = session.state.value.common
+        events.tryEmit(LocalEvent.Closed)
         sessionScope.cancel()
     }
 

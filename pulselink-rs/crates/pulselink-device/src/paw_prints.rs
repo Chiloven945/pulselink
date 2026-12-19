@@ -42,19 +42,11 @@ pub struct PawPrintsSession {
 impl PawPrintsSession {
     pub(crate) async fn start(link: Box<dyn GattLink>) -> Result<Self, DeviceError> {
         let shared = SessionShared::new(link);
-        shared
-            .link
-            .write(
-                CHAR_WRITE,
-                Command50::no_trigger(1).as_bytes(),
-                WriteMode::Auto,
-            )
-            .await?;
-
         let snapshot = Arc::new(Mutex::new(PawPrintsSnapshot::default()));
         let events = Arc::clone(&shared);
         let state = Arc::clone(&snapshot);
-        shared.spawn_pump(CHAR_NOTIFY, move |bytes| match Message::decode(bytes) {
+        let stream = shared.subscribe_required(CHAR_NOTIFY).await?;
+        shared.spawn_pump(stream, move |bytes| match Message::decode(bytes) {
             Ok(Message::Info(info)) => {
                 if let Ok(level) = BatteryLevel::new(info.battery) {
                     state
@@ -104,6 +96,18 @@ impl PawPrintsSession {
             Err(error) => events.emit(LocalEvent::Error(error.to_string())),
         });
 
+        if let Err(error) = shared
+            .link
+            .write(
+                CHAR_WRITE,
+                Command50::no_trigger(0).as_bytes(),
+                WriteMode::Auto,
+            )
+            .await
+        {
+            let _ = shared.shutdown(&[]).await;
+            return Err(error.into());
+        }
         shared.set_connection(pulselink_core::ConnectionState::Ready);
         Ok(Self { shared, snapshot })
     }
@@ -137,7 +141,7 @@ impl PawPrintsSession {
 
     /// Sends a full trigger configuration.
     pub async fn configure(&self, command: Command50) -> Result<(), DeviceError> {
-        self.shared.ensure_open()?;
+        let _guard = self.shared.begin_write().await?;
         self.shared
             .link
             .write(CHAR_WRITE, command.as_bytes(), WriteMode::Auto)
@@ -171,7 +175,7 @@ impl PawPrintsSession {
     }
 
     async fn write_command(&self, bytes: &[u8]) -> Result<(), DeviceError> {
-        self.shared.ensure_open()?;
+        let _guard = self.shared.begin_write().await?;
         self.shared
             .link
             .write(CHAR_WRITE, bytes, WriteMode::Auto)
@@ -181,6 +185,8 @@ impl PawPrintsSession {
 
     /// Disconnects and stops background pumps.
     pub async fn shutdown(&self) -> Result<(), DeviceError> {
-        self.shared.shutdown().await
+        self.shared
+            .shutdown(&[(CHAR_WRITE, Command50::no_trigger(0).as_bytes())])
+            .await
     }
 }

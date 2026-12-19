@@ -32,8 +32,10 @@ a new id and requires a new app pairing.
 
 ## BLE output safety
 
-The Rust `pulselink-runtime` applies a `SafetyPolicy` before intensity operations and sends a
-best-effort zero-intensity B0 during shutdown. The JVM runtime must implement the same policy.
+Specify Coyote V3 limits explicitly when porting an application between SDKs. The .NET runtime
+starts with zero output allowed. Rust, Kotlin/JVM and Zig default to a soft limit of 200 per
+channel. The shared GATT replay sets its own limits on the mock device.
+
 A dropped BLE connection can still leave device-side state; callers should use conservative soft
 limits and provide an independent physical stop path where required.
 

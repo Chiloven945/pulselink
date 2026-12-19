@@ -5,20 +5,17 @@ import top.chiloven.pulselink.protocol.ProtocolException
 import top.chiloven.pulselink.protocol.coyote.v3.decodeBattery
 import top.chiloven.pulselink.transport.GattCharacteristic
 import top.chiloven.pulselink.transport.TransportException
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
 
 internal class SessionBattery(private val base: BaseSession) {
 
     fun subscribe(scope: CoroutineScope): Job =
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             base.link.subscribe(
                 GattCharacteristic(
                     GattIds.BATTERY_SERVICE,
-                    GattIds.BATTERY_CHAR
-                )
+                    GattIds.BATTERY_CHAR,
+                ),
             ).collect { bytes ->
                 decode(bytes)?.let(base::updateBattery)
             }
@@ -29,8 +26,8 @@ internal class SessionBattery(private val base: BaseSession) {
             base.link.read(
                 GattCharacteristic(
                     GattIds.BATTERY_SERVICE,
-                    GattIds.BATTERY_CHAR
-                )
+                    GattIds.BATTERY_CHAR,
+                ),
             )
         } catch (error: CancellationException) {
             throw error

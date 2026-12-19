@@ -13,3 +13,7 @@ pub const ReconnectTarget = types.ReconnectTarget;
 pub const NotificationStream = link.NotificationStream;
 pub const Link = link.Link;
 pub const Backend = backend.Backend;
+
+test {
+    @import("std").testing.refAllDecls(@This());
+}

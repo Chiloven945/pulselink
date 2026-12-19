@@ -3,6 +3,7 @@ const core = @import("pulselink_core");
 const transport = @import("pulselink_transport");
 const runtime = @import("pulselink_runtime");
 const profile = @import("profile.zig");
+const AccessorySession = @import("accessory.zig").AccessorySession;
 
 pub const DeviceError = error{
     Unsupported,
@@ -39,33 +40,31 @@ pub const Client = struct {
         timeout: std.Io.Duration,
     ) DeviceError![]transport.DiscoveredDevice {
         const named = try self.scan(io, allocator, device_profile.scanFilter(), timeout);
-        var matches: std.ArrayList(transport.DiscoveredDevice) = .empty;
-        var named_owned = true;
-        errdefer {
-            if (named_owned) transport.freeScanResults(allocator, named);
-            matches.deinit(allocator);
-        }
-        for (named) |*device| {
-            if (device_profile.matches(device)) {
-                try matches.append(allocator, device.*);
-            } else {
-                device.deinit(allocator);
-            }
-        }
+        if (named.len != 0 or !device_profile.kind.isCoyote()) return named;
         allocator.free(named);
-        named_owned = false;
-        if (matches.items.len != 0) return matches.toOwnedSlice(allocator);
 
-        const fallback = try self.scan(io, allocator, device_profile.fallbackFilter(), timeout);
-        for (fallback) |*device| {
-            if (device_profile.matches(device)) {
-                try matches.append(allocator, device.*);
-            } else {
-                device.deinit(allocator);
-            }
+        const devices = try self.scan(io, allocator, device_profile.fallbackFilter(), timeout);
+        errdefer transport.freeScanResults(allocator, devices);
+        var count: usize = 0;
+        for (devices) |*device| {
+            if (device_profile.matches(device)) count += 1;
         }
-        allocator.free(fallback);
-        return matches.toOwnedSlice(allocator);
+        const result = try allocator.alloc(transport.DiscoveredDevice, count);
+        var i: usize = 0;
+        for (devices) |*device| {
+            if (device_profile.matches(device)) {
+                result[i] = device.*;
+                i += 1;
+            } else device.deinit(allocator);
+        }
+        allocator.free(devices);
+        return result;
+    }
+
+    pub fn connectAccessory(self: Client, io: std.Io, device: transport.DiscoveredDevice) transport.Error!AccessorySession {
+        const kind = profile.classify(&device);
+        if (kind == .unknown or kind == .coyote_v3) return error.Unsupported;
+        return AccessorySession.init(io, try self.backend.connect(io, device), kind);
     }
 
     pub fn connectCoyoteV3(
@@ -75,7 +74,7 @@ pub const Client = struct {
         device: transport.DiscoveredDevice,
         config: runtime.Config,
     ) DeviceError!runtime.Session {
-        if (profile.classify(&device) != .coyote_v3) return error.Unsupported;
+        if (!profile.coyote_v3.matches(&device)) return error.Unsupported;
         return runtime.Session.connect(io, allocator, self.backend, device, config) catch |err| switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             error.Unsupported => error.Unsupported,

@@ -62,7 +62,10 @@ impl DeviceProfile {
     pub fn matches(&self, device: &DiscoveredDevice) -> bool {
         classify(device) == self.kind
             || (self.kind == DeviceKind::CoyoteV3
-                && device.name.is_none()
+                && device
+                    .name
+                    .as_deref()
+                    .is_none_or(|name| name.trim().is_empty())
                 && device
                     .service_uuids
                     .contains(&coyote_v3_protocol::SERVICE_CONTROL))
@@ -121,7 +124,11 @@ pub const PROFILES: &[DeviceProfile] = &[COYOTE_V2, COYOTE_V3, OPOSSUM, CIVET, P
 /// Classifies a discovered device by name first, then service UUID.
 #[must_use]
 pub fn classify(device: &DiscoveredDevice) -> DeviceKind {
-    if let Some(name) = device.name.as_deref() {
+    if let Some(name) = device
+        .name
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+    {
         for profile in PROFILES {
             if profile
                 .name_prefixes
@@ -131,16 +138,11 @@ pub fn classify(device: &DiscoveredDevice) -> DeviceKind {
                 return profile.kind.clone();
             }
         }
-    }
-
-    for profile in PROFILES {
-        if profile
-            .service_uuids
-            .iter()
-            .any(|service| device.service_uuids.contains(service))
-        {
-            return profile.kind.clone();
-        }
+    } else if device
+        .service_uuids
+        .contains(&coyote_v2_protocol::SERVICE_PWM)
+    {
+        return DeviceKind::CoyoteV2;
     }
 
     DeviceKind::Unknown(
@@ -191,7 +193,7 @@ mod tests {
     #[test]
     fn classifies_v2_by_service() {
         assert_eq!(
-            classify(&device("D-LAB ESTIM01", coyote_v2_protocol::SERVICE_PWM)),
+            classify(&device("", coyote_v2_protocol::SERVICE_PWM)),
             DeviceKind::CoyoteV2
         );
     }
@@ -219,7 +221,8 @@ mod tests {
     #[test]
     fn matches_unnamed_v3_privacy_broadcast() {
         assert!(COYOTE_V3.matches(&unnamed_v3()));
-        assert_eq!(classify(&unnamed_v3()), DeviceKind::CoyoteV3);
+        assert!(matches!(classify(&unnamed_v3()), DeviceKind::Unknown(_)));
+        assert!(!COYOTE_V3.matches(&device("other", coyote_v3_protocol::SERVICE_CONTROL)));
     }
 
     #[test]

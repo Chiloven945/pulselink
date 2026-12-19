@@ -1,14 +1,17 @@
 # Architecture
 
-`pulselink` is a multi-language SDK for DG-LAB devices. Rust and JVM share protocol facts and test
-vectors, but each implementation follows its language's idioms and build system.
+`pulselink` is a multi-language SDK for DG-LAB devices. Rust, Kotlin/JVM, .NET and Zig share
+protocol definitions, packet vectors and mock GATT scenarios. Each SDK has its own build system.
 
 ## Repository graph
 
 ```mermaid
 flowchart TD
-    spec[spec/ protocol facts + vectors]
+    spec[spec/ protocols, vectors and scenarios]
     docs[docs/ language-neutral docs]
+    harness[tools/harness.sh]
+    net[PulseLink.NET]
+    zig[pulselink.zig]
 
     subgraph Rust[pulselink-rs]
         rcore[pulselink-core]
@@ -81,6 +84,13 @@ flowchart TD
     jtesting --> jtransport
     rprotocol -. test vectors .-> spec
     jprotocol -. test vectors .-> spec
+    net -. test vectors .-> spec
+    zig -. test vectors .-> spec
+    harness --> spec
+    harness --> Rust
+    harness --> JVM
+    harness --> net
+    harness --> zig
     Rust -. shared docs .-> docs
     JVM -. shared docs .-> docs
 ```
@@ -99,11 +109,14 @@ flowchart TD
 
 ## Shared specification
 
-`spec/` is the canonical source for protocol behavior and test vectors. Implementations may keep
-test-only copies for their build system, but CI must verify those copies match `spec/`.
+The [test harness](testing.md) runs each SDK's own test adapters. Packet vectors under
+`spec/test-vectors/` exercise codecs. Scenarios under `spec/scenarios/` exercise device sessions,
+including notification handling and the order of writes during shutdown.
 
 ## Language-specific references
 
 - Rust architecture: [`pulselink-rs/docs/architecture.md`](../pulselink-rs/docs/architecture.md)
 - JVM roadmap: [`pulselink4j/ROADMAP.md`](../pulselink4j/ROADMAP.md)
 - JVM build/nullness notes: [`pulselink4j/docs/`](../pulselink4j/docs/)
+- [.NET architecture](../PulseLink.NET/docs/architecture.md)
+- [Zig modules and platform support](../pulselink.zig/README.md)

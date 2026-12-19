@@ -13,6 +13,7 @@ public final class top/chiloven/pulselink/device/DeviceClient : java/lang/AutoCl
 	public final fun scan-8Mi8wO0 (Ltop/chiloven/pulselink/transport/ScanFilter;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun scan-8Mi8wO0$default (Ltop/chiloven/pulselink/device/DeviceClient;Ltop/chiloven/pulselink/transport/ScanFilter;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun scanProfile-8Mi8wO0 (Ltop/chiloven/pulselink/device/DeviceProfile;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun shutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public abstract class top/chiloven/pulselink/device/DeviceError : top/chiloven/pulselink/core/PulseLinkException {
@@ -212,9 +213,11 @@ public final class top/chiloven/pulselink/device/LocalSession$CoyoteV2 : top/chi
 	public fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
 	public fun getKind ()Ltop/chiloven/pulselink/core/DeviceKind;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun getWireIntensity ()Ltop/chiloven/pulselink/protocol/coyote/v2/PwmAb2;
 	public final fun setIntensity-T0PPeqs (Ltop/chiloven/pulselink/core/Channel;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setPulse (Ltop/chiloven/pulselink/core/Channel;Ltop/chiloven/pulselink/protocol/coyote/v2/PwmPulse;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setPulse-le52Lh4 (Ltop/chiloven/pulselink/core/Channel;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setWireIntensity-LS7-7vQ (Ltop/chiloven/pulselink/core/Channel;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun shutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -238,6 +241,7 @@ public final class top/chiloven/pulselink/device/LocalSession$Opossum : top/chil
 	public fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
 	public fun getKind ()Ltop/chiloven/pulselink/core/DeviceKind;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
+	public final fun indicator (IZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun pulse (Ltop/chiloven/pulselink/core/Channel;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setIntensity-T0PPeqs (Ltop/chiloven/pulselink/core/Channel;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun shutdown (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -249,6 +253,7 @@ public final class top/chiloven/pulselink/device/LocalSession$PawPrints : top/ch
 	public final fun configure (Ltop/chiloven/pulselink/protocol/pawprints/Command50;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getEvents ()Lkotlinx/coroutines/flow/SharedFlow;
 	public fun getKind ()Ltop/chiloven/pulselink/core/DeviceKind;
+	public final fun getMessages ()Lkotlinx/coroutines/flow/SharedFlow;
 	public fun getState ()Lkotlinx/coroutines/flow/StateFlow;
 	public final fun noTrigger (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun noTrigger$default (Ltop/chiloven/pulselink/device/LocalSession$PawPrints;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;

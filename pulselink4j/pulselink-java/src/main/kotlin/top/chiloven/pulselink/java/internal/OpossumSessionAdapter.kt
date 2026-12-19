@@ -25,29 +25,32 @@ internal class OpossumSessionAdapter(
     override fun states(): Flow.Publisher<DeviceState> =
         context.publisher(
             session.state.map { it.toJava() },
-            conflate = true
+            conflate = true,
         )
 
     override fun events(): Flow.Publisher<LocalEvent> =
         context.publisher(
             session.events.map { it.toJava() },
-            conflate = false
+            conflate = false,
         )
+
+    override fun indicator(color: Int, buttons: Boolean): CompletableFuture<Void> =
+        context.futureVoid { session.indicator(color, buttons) }
 
     override fun setIntensity(
         channel: Channel,
-        intensity: Int
+        intensity: Int,
     ): CompletableFuture<Void> =
         context.futureVoid {
             session.setIntensity(
                 channel.toKotlin(),
-                Intensity.of(intensity)
+                Intensity.of(intensity),
             )
         }
 
     override fun pulse(
         channel: Channel,
-        values: IntArray
+        values: IntArray,
     ): CompletableFuture<Void> {
         require(values.size == 4) { "Opossum pulse requires exactly 4 values" }
         return context.futureVoid {
@@ -59,7 +62,7 @@ internal class OpossumSessionAdapter(
         context.futureVoid {
             session.display(
                 Intensity.of(a),
-                Intensity.of(b)
+                Intensity.of(b),
             )
         }
 

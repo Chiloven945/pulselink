@@ -48,7 +48,7 @@ pub const CoyoteV3State = struct {
 };
 
 pub fn defaultSettings(cfg: config.Config) CoyoteV3Settings {
-    const balance = cfg.balance orelse .{};
+    const balance = cfg.balance orelse config.CoyoteV3Balance{};
     return .{
         .soft_limit = cfg.initial_soft_limit,
         .frequency_balance = balance.frequency,

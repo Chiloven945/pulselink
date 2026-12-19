@@ -129,6 +129,10 @@ Every I/O method returns a non-null `CompletableFuture<T>`.
 Publishers use JDK `SubmissionPublisher` with a virtual-thread executor. Subscriber callbacks must
 be thread-safe.
 
+Subscribe to `PawPrintsSession.messages()` before enabling a sensor or requesting angle detection.
+`PawPrintsMessage.Sensor` carries signed X, Y and Z samples. `PawPrintsMessage.Angles` carries the
+lower and upper bound for each axis. The Kotlin equivalent is `LocalSession.PawPrints.messages`.
+
 ## Lifecycle
 
 - `close()` is synchronous and best-effort.

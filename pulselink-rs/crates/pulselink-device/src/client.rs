@@ -55,7 +55,8 @@ impl DeviceClient {
             .into_iter()
             .filter(|device| profile.matches(device))
             .collect();
-        if !named.is_empty() {
+        if !named.is_empty() || !matches!(profile.kind, DeviceKind::CoyoteV2 | DeviceKind::CoyoteV3)
+        {
             return Ok(named);
         }
 
@@ -112,6 +113,9 @@ impl DeviceClient {
         device: &DiscoveredDevice,
         config: CoyoteV3Config,
     ) -> Result<LocalSession, DeviceError> {
+        if !profile::COYOTE_V3.matches(device) {
+            return Err(DeviceError::Unsupported(profile::classify(device)));
+        }
         let client = RuntimeClient::new(Arc::clone(&self.backend));
         let session = client.connect_coyote_v3(device, config).await?;
         Ok(LocalSession::CoyoteV3(session))

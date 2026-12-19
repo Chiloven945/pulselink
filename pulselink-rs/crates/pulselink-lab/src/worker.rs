@@ -139,6 +139,7 @@ enum WorkerEvent {
 struct WorkerState {
     link: PulseLink,
     devices: Vec<pulselink::transport::DiscoveredDevice>,
+    scanned_v3: bool,
     session: Option<LocalSession>,
     event_tasks: Vec<TokioJoinHandle<()>>,
     ws: Option<WsSession>,
@@ -162,6 +163,7 @@ async fn run_worker(
     let mut worker = WorkerState {
         link,
         devices: Vec::new(),
+        scanned_v3: false,
         session: None,
         event_tasks: Vec::new(),
         ws: None,
@@ -257,6 +259,7 @@ impl WorkerState {
     }
 
     async fn scan(&mut self, kind: Option<DeviceKind>) {
+        let scanned_v3 = kind == Some(DeviceKind::CoyoteV3);
         let result = if let Some(kind) = kind {
             if let Some(profile) = profile_for(&kind) {
                 self.link
@@ -297,12 +300,13 @@ impl WorkerState {
                     }) {
                         self.log_info(
                             "found unnamed 0x180C device; possible Coyote V3 privacy broadcast. \
-                             Connect by index, or switch to public broadcast: power on, push both \
+                             Use :scan v3 and connect by index, or switch to public broadcast: power on, push both \
                              wheels down and hold until the main LED pattern changes."
                                 .to_owned(),
                         );
                     }
                 }
+                self.scanned_v3 = scanned_v3;
                 self.devices.clone_from(&devices);
                 let _ = self.updates.send(Update::Devices(devices));
             }
@@ -316,11 +320,24 @@ impl WorkerState {
             return;
         };
         self.disconnect().await;
-        match self.link.connect_device(&device).await {
+        let result = if self.scanned_v3 {
+            self.link
+                .connect_coyote_v3(&device)
+                .await
+                .map(LocalSession::CoyoteV3)
+        } else {
+            self.link.connect_device(&device).await
+        };
+        match result {
             Ok(session) => {
                 let kind = session.kind();
                 let state = session.state();
                 self.spawn_events(&session);
+                if let LocalSession::Opossum(opossum) = &session
+                    && let Err(error) = opossum.indicator(1, true).await
+                {
+                    self.log_error(format!("could not enable button reports: {error}"));
+                }
                 self.session = Some(session);
                 self.log_info(format!("connected {kind:?}"));
                 let _ = self.updates.send(Update::Connected { kind, state });

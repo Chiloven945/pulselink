@@ -17,7 +17,7 @@ pub const SequenceAllocator = struct {
 
 test "sequence wraps from 15 to 1" {
     var allocator = SequenceAllocator{};
-    for (0..15) |_| _ = allocator.next();
+    for (0..14) |_| _ = allocator.next();
     try std.testing.expectEqual(@as(u8, 15), allocator.next().value());
     try std.testing.expectEqual(@as(u8, 1), allocator.next().value());
 }

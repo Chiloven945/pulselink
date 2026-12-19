@@ -475,8 +475,10 @@ pub const Backend = struct {
         if (self.connectAddress(io, target.id)) |link| return link else |_| {}
         const devices = try Backend.scan(ptr, io, self.allocator, target.filter, .fromSeconds(8));
         defer transport.freeScanResults(self.allocator, devices);
-        if (devices.len == 0) return error.ConnectionFailed;
-        return self.connectAddress(io, devices[0].id);
+        for (devices) |device| {
+            if (device.id.eql(target.id)) return self.connectAddress(io, device.id);
+        }
+        return error.ConnectionFailed;
     }
 
     fn deinitBackend(ptr: *anyopaque, io: Io) void {

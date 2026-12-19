@@ -2,6 +2,11 @@
 
 `pulselink` 0.1 targets desktop platforms first.
 
+The [.NET Bluetooth package](../PulseLink.NET/docs/bluetooth.md) and the
+[Zig BLE adapter](../pulselink.zig/README.md) provide Linux and Windows backends. On macOS the Zig
+adapter returns `Unsupported`. Unity applications can supply a
+[platform transport](../PulseLink.NET/docs/unity.md). Shared GATT tests run on mock links.
+
 ## Linux
 
 - BlueZ must be available; the user needs permission to access the Bluetooth adapter.

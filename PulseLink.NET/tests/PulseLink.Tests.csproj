@@ -13,6 +13,7 @@
         <PackageReference Include="MSTest.TestFramework" />
         <ProjectReference Include="../testing/PulseLink.Testing.csproj" Condition="'$(TestStandard)' != 'true'" />
         <Reference Include="../testing/bin/$(Configuration)/netstandard2.1/PulseLink.Testing.dll" Condition="'$(TestStandard)' == 'true'" />
+        <None Include="../../spec/scenarios/gatt.json" Link="scenarios/gatt.json" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../spec/test-vectors/**/*.json" Link="vectors/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

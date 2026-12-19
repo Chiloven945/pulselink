@@ -7,7 +7,7 @@ use pulselink_core::{
     BatteryState, ButtonMask, Channel, ConnectionState, DeviceState, Intensity, IntensitySource,
     Observed, Pressure, Trigger,
 };
-use pulselink_transport::{GattLink, NotificationStream};
+use pulselink_transport::{GattLink, NotificationStream, WriteMode};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -52,6 +52,7 @@ pub(crate) struct SessionShared {
     events: broadcast::Sender<LocalEvent>,
     pumps: Mutex<Vec<JoinHandle<()>>>,
     closed: AtomicBool,
+    writes: tokio::sync::Mutex<()>,
 }
 
 impl SessionShared {
@@ -65,6 +66,7 @@ impl SessionShared {
             events,
             pumps: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
+            writes: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -121,20 +123,25 @@ impl SessionShared {
         }
     }
 
-    pub(crate) fn spawn_pump<F>(self: &Arc<Self>, characteristic: Uuid, mut on_data: F)
+    pub(crate) async fn subscribe_required(
+        &self,
+        characteristic: Uuid,
+    ) -> Result<NotificationStream, DeviceError> {
+        match self.link.subscribe(characteristic).await {
+            Ok(stream) => Ok(stream),
+            Err(error) => {
+                let _ = self.link.disconnect().await;
+                Err(error.into())
+            }
+        }
+    }
+
+    pub(crate) fn spawn_pump<F>(self: &Arc<Self>, mut stream: NotificationStream, mut on_data: F)
     where
         F: FnMut(&[u8]) + Send + 'static,
     {
-        let link = Arc::clone(&self.link);
         let shared = Arc::clone(self);
         let handle = tokio::spawn(async move {
-            let mut stream: NotificationStream = match link.subscribe(characteristic).await {
-                Ok(stream) => stream,
-                Err(error) => {
-                    shared.emit(LocalEvent::Error(error.to_string()));
-                    return;
-                }
-            };
             while let Some(item) = futures_util::StreamExt::next(&mut stream).await {
                 match item {
                     Ok(bytes) => on_data(&bytes),
@@ -151,7 +158,14 @@ impl SessionShared {
             .push(handle);
     }
 
-    pub(crate) async fn shutdown(&self) -> Result<(), DeviceError> {
+    pub(crate) async fn begin_write(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, DeviceError> {
+        let guard = self.writes.lock().await;
+        self.ensure_open()?;
+        Ok(guard)
+    }
+
+    pub(crate) async fn shutdown(&self, stop: &[(Uuid, &[u8])]) -> Result<(), DeviceError> {
+        let _guard = self.writes.lock().await;
         if self.closed.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
@@ -167,13 +181,19 @@ impl SessionShared {
         {
             handle.abort();
         }
+        let mut first_error = None;
+        for &(id, bytes) in stop {
+            if let Err(error) = self.link.write(id, bytes, WriteMode::Auto).await {
+                first_error.get_or_insert(error);
+            }
+        }
         let result = self.link.disconnect().await;
         self.state_tx.send_modify(|state| {
             state.connection = ConnectionState::Disconnected;
             state.touch();
         });
         self.emit(LocalEvent::Closed);
-        result.map_err(DeviceError::from)
+        first_error.map_or(result, Err).map_err(DeviceError::from)
     }
 }
 

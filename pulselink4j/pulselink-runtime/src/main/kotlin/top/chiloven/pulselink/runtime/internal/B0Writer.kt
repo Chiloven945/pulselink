@@ -5,10 +5,8 @@ import top.chiloven.pulselink.runtime.CoyoteV3Event
 import top.chiloven.pulselink.runtime.RuntimeException
 import top.chiloven.pulselink.transport.GattCharacteristic
 import top.chiloven.pulselink.transport.WriteMode
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
 
 internal class B0Writer(private val core: SessionCore) {
 
@@ -18,41 +16,36 @@ internal class B0Writer(private val core: SessionCore) {
         intensity: StereoIntensityOp,
         waveform: StereoWaveform,
         awaitAck: Boolean = true,
-    ) {
-        core.checkOpen()
-        val seq = nextSequence()
-        val waiter = if (awaitAck) core.ackTracker.register(seq) else null
+    ): B1Message? {
+        var seq = Sequence.ZERO
+        var waiter: CompletableDeferred<B1Message>? = null
         try {
             core.writeMutex.withLock {
+                core.checkOpen()
+                if (awaitAck) {
+                    sequence = if (sequence >= Sequence.MAX) 1 else sequence + 1
+                    seq = Sequence.of(sequence)
+                    waiter = core.ackTracker.register(seq)
+                }
                 core.link.write(
                     GattCharacteristic(SERVICE_CONTROL, CHAR_WRITE),
                     B0Command(seq, intensity, waveform).encode(),
                     WriteMode.Auto,
                 )
             }
-            if (waiter != null) {
+            return waiter?.let { pending ->
                 try {
-                    withTimeout(core.config.ackTimeout) { waiter.await() }
+                    withTimeout(core.config.ackTimeout) { pending.await() }
                 } catch (_: TimeoutCancellationException) {
-                    core.ackTracker.remove(seq)
                     core.emit(CoyoteV3Event.AckTimeout(seq))
                     throw RuntimeException.AckTimeout(seq.value)
-                } catch (error: CancellationException) {
-                    core.ackTracker.remove(seq)
-                    throw error
                 }
             }
-        } catch (error: Throwable) {
-            if (waiter != null) core.ackTracker.remove(seq)
-            throw error
+        } finally {
+            waiter?.let { pending ->
+                withContext(NonCancellable) { core.ackTracker.remove(seq, pending) }
+            }
         }
-    }
-
-    private suspend fun nextSequence(): Sequence {
-        core.writeMutex.withLock {
-            sequence = if (sequence >= Sequence.MAX) 1 else sequence + 1
-        }
-        return Sequence.of(sequence)
     }
 
 }

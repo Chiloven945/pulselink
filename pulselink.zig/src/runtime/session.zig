@@ -423,16 +423,16 @@ pub const Session = struct {
         inner.desired = .init(.unknown, .unknown);
 
         inner.state_mutex.lockUncancelable(inner.io);
-        inner.state_mod.common.connection = .ready;
-        inner.state_mod.common.battery = if (battery_value) |value| .{ .known = value } else .unknown;
-        inner.state_mod.common.channels = .init(
+        inner.state.common.connection = .ready;
+        inner.state.common.battery = if (battery_value) |value| .{ .known = value } else .unknown;
+        inner.state.common.channels = .init(
             .{ .intensity = .unknown, .soft_limit = .{ .known = settings.soft_limit.a } },
             .{ .intensity = .unknown, .soft_limit = .{ .known = settings.soft_limit.b } },
         );
-        inner.state_mod.settings = .{ .known = settings };
-        inner.state_mod.last_b1 = null;
-        inner.state_mod.pattern = null;
-        inner.state_mod.common.touch(Io.Timestamp.now(inner.io, .awake).nanoseconds);
+        inner.state.settings = .{ .known = settings };
+        inner.state.last_b1 = null;
+        inner.state.pattern = null;
+        inner.state.common.touch(Io.Timestamp.now(inner.io, .awake).nanoseconds);
         inner.state_mutex.unlock(inner.io);
 
         inner.timer_tasks = .init;
@@ -491,7 +491,7 @@ fn runActor(inner: *Inner) Io.Cancelable!void {
 fn tickLoop(inner: *Inner) Io.Cancelable!void {
     while (true) {
         try io_sleep(inner.io, inner.config.tick_interval);
-        try inner.queue.putOne(inner.io, .tick);
+        inner.queue.putOne(inner.io, .tick) catch return;
     }
 }
 
@@ -510,10 +510,10 @@ fn pumpB1(inner: *Inner, stream: transport.NotificationStream) Io.Cancelable!voi
             _ = inner.queue.putOne(inner.io, .link_ended) catch {};
             return;
         };
-        if (data.len < 4) continue;
+        if (data.len != 4) continue;
         var bytes: [4]u8 = undefined;
         @memcpy(&bytes, data[0..4]);
-        try inner.queue.putOne(inner.io, .{ .b1 = bytes });
+        inner.queue.putOne(inner.io, .{ .b1 = bytes }) catch return;
     }
 }
 
@@ -526,8 +526,8 @@ fn pumpBattery(inner: *Inner, stream: transport.NotificationStream) Io.Cancelabl
             return;
         };
         if (data) |bytes| {
-            if (bytes.len == 0) continue;
-            try inner.queue.putOne(inner.io, .{ .battery = bytes[0] });
+            if (bytes.len != 1) continue;
+            inner.queue.putOne(inner.io, .{ .battery = bytes[0] }) catch return;
         } else {
             _ = inner.queue.putOne(inner.io, .link_ended) catch {};
             return;
@@ -653,8 +653,8 @@ fn commandSetSoftLimit(inner: *Inner, cmd: anytype) !void {
     };
     inner.settings = settings;
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.settings = .{ .known = settings };
-    inner.state_mod.common.channels.getPtr(cmd.channel).soft_limit = .{ .known = cmd.value };
+    inner.state.settings = .{ .known = settings };
+    inner.state.common.channels.getPtr(cmd.channel).soft_limit = .{ .known = cmd.value };
     inner.state_mutex.unlock(inner.io);
     inner.events.publish(inner.io, .{ .device = .settings_changed });
     complete(inner, cmd.request_id, .void_result);
@@ -674,7 +674,7 @@ fn commandSetBalance(inner: *Inner, cmd: anytype) !void {
     };
     inner.settings = settings;
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.settings = .{ .known = settings };
+    inner.state.settings = .{ .known = settings };
     inner.state_mutex.unlock(inner.io);
     inner.events.publish(inner.io, .{ .device = .settings_changed });
     complete(inner, cmd.request_id, .void_result);
@@ -715,7 +715,7 @@ fn commandPlay(inner: *Inner, cmd: anytype) !void {
         .last_frame_index = 0,
     };
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.pattern = .{
+    inner.state.pattern = .{
         .id = id,
         .elapsed_ms = 0,
         .frame_index = 0,
@@ -798,8 +798,8 @@ fn commandShutdown(inner: *Inner, request_id: RequestId) !void {
         link.disconnect(inner.io) catch {};
     }
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.common.connection = .disconnected;
-    inner.state_mod.pattern = null;
+    inner.state.common.connection = .disconnected;
+    inner.state.pattern = null;
     inner.state_mutex.unlock(inner.io);
     complete(inner, request_id, .void_result);
     inner.replies.failAll(inner.io);
@@ -809,7 +809,7 @@ fn commandShutdown(inner: *Inner, request_id: RequestId) !void {
 fn isReady(inner: *Inner) bool {
     inner.state_mutex.lockUncancelable(inner.io);
     defer inner.state_mutex.unlock(inner.io);
-    return inner.state_mod.common.connection == .ready and inner.link != null;
+    return inner.state.common.connection == .ready and inner.link != null;
 }
 
 fn handleTick(inner: *Inner) !void {
@@ -822,7 +822,7 @@ fn handleTick(inner: *Inner) !void {
             .intensity => |p| if (now >= p.deadline_ns) {
                 inner.pending = null;
                 inner.state_mutex.lockUncancelable(inner.io);
-                inner.state_mod.common.channels.getPtr(p.channel).intensity = .unknown;
+                inner.state.common.channels.getPtr(p.channel).intensity = .unknown;
                 inner.state_mutex.unlock(inner.io);
                 inner.desired.set(p.channel, .unknown);
                 inner.events.publish(inner.io, .{ .ack_timeout = p.sequence.value() });
@@ -875,7 +875,7 @@ fn handleTick(inner: *Inner) !void {
             frame = current.*;
             playback.last_frame_index = scheduler.frameIndex(elapsed_ms);
             inner.state_mutex.lockUncancelable(inner.io);
-            if (inner.state_mod.pattern) |*pattern_state| {
+            if (inner.state.pattern) |*pattern_state| {
                 pattern_state.elapsed_ms = elapsed_ms;
                 pattern_state.frame_index = playback.last_frame_index;
             }
@@ -916,11 +916,11 @@ fn handleB1(inner: *Inner, bytes: [4]u8) !void {
         return;
     };
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.last_b1 = message;
+    inner.state.last_b1 = message;
     for (core.Channel.all) |channel| {
-        inner.state_mod.common.channels.getPtr(channel).intensity = .{ .known = message.intensity.get(channel) };
+        inner.state.common.channels.getPtr(channel).intensity = .{ .known = message.intensity.get(channel) };
     }
-    inner.state_mod.common.touch(Io.Timestamp.now(inner.io, .awake).nanoseconds);
+    inner.state.common.touch(Io.Timestamp.now(inner.io, .awake).nanoseconds);
     inner.state_mutex.unlock(inner.io);
 
     for (core.Channel.all) |channel| {
@@ -969,8 +969,8 @@ fn handleB1(inner: *Inner, bytes: [4]u8) !void {
 fn handleBattery(inner: *Inner, value: u8) !void {
     const level = protocol.coyote.v3.battery.decodeBattery(&.{value}) catch return;
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.common.battery = .{ .known = level };
-    inner.state_mod.common.touch(Io.Timestamp.now(inner.io, .awake).nanoseconds);
+    inner.state.common.battery = .{ .known = level };
+    inner.state.common.touch(Io.Timestamp.now(inner.io, .awake).nanoseconds);
     inner.state_mutex.unlock(inner.io);
     inner.events.publish(inner.io, .{ .device = .{ .battery_changed = level } });
 }
@@ -995,7 +995,7 @@ fn finishPlayback(inner: *Inner, reason: state_mod.PlayEndReason) void {
         playback.pattern.deinit();
         inner.playback = null;
         inner.state_mutex.lockUncancelable(inner.io);
-        inner.state_mod.pattern = null;
+        inner.state.pattern = null;
         inner.state_mutex.unlock(inner.io);
         inner.events.publish(inner.io, .{ .pattern_finished = .{ .id = id, .reason = reason } });
     }
@@ -1040,10 +1040,10 @@ fn linkLost(inner: *Inner) !void {
     }
 
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.common.connection = .degraded;
-    inner.state_mod.common.channels.getPtr(.a).intensity = .unknown;
-    inner.state_mod.common.channels.getPtr(.b).intensity = .unknown;
-    inner.state_mod.pattern = null;
+    inner.state.common.connection = .degraded;
+    inner.state.common.channels.getPtr(.a).intensity = .unknown;
+    inner.state.common.channels.getPtr(.b).intensity = .unknown;
+    inner.state.pattern = null;
     inner.state_mutex.unlock(inner.io);
     inner.desired = .init(.unknown, .unknown);
     inner.events.publish(inner.io, .{ .device = .{ .connection_changed = .degraded } });
@@ -1052,7 +1052,7 @@ fn linkLost(inner: *Inner) !void {
         startReconnect(inner);
     } else {
         inner.state_mutex.lockUncancelable(inner.io);
-        inner.state_mod.common.connection = .disconnected;
+        inner.state.common.connection = .disconnected;
         inner.state_mutex.unlock(inner.io);
         inner.events.publish(inner.io, .{ .device = .{ .connection_changed = .disconnected } });
     }
@@ -1062,7 +1062,7 @@ fn startReconnect(inner: *Inner) void {
     if (inner.reconnect_running) return;
     inner.reconnect_running = true;
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.common.connection = .reconnecting;
+    inner.state.common.connection = .reconnecting;
     inner.state_mutex.unlock(inner.io);
     inner.events.publish(inner.io, .{ .device = .{ .connection_changed = .reconnecting } });
     inner.reconnect_tasks = .init;
@@ -1090,11 +1090,14 @@ fn reconnectTask(inner: *Inner) Io.Cancelable!void {
         } });
         try io_sleep(inner.io, delay);
         if (inner.backend.reconnect(inner.io, inner.target)) |link| {
-            try inner.queue.putOne(inner.io, .{ .reconnect_success = link });
+            inner.queue.putOne(inner.io, .{ .reconnect_success = link }) catch {
+                link.disconnect(inner.io) catch {};
+                link.deinit(inner.io);
+            };
             return;
         } else |_| {}
     }
-    try inner.queue.putOne(inner.io, .{ .reconnect_failed = policy.max_attempts });
+    inner.queue.putOne(inner.io, .{ .reconnect_failed = policy.max_attempts }) catch return;
 }
 
 fn handleReconnectSuccess(inner: *Inner, link: transport.Link) !void {
@@ -1136,14 +1139,14 @@ fn handleReconnectSuccess(inner: *Inner, link: transport.Link) !void {
     inner.desired = .init(.unknown, .unknown);
 
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.common.connection = .ready;
-    inner.state_mod.common.battery = if (battery_value) |value| .{ .known = value } else .unknown;
-    inner.state_mod.common.channels = .init(
+    inner.state.common.connection = .ready;
+    inner.state.common.battery = if (battery_value) |value| .{ .known = value } else .unknown;
+    inner.state.common.channels = .init(
         .{ .intensity = .unknown, .soft_limit = .{ .known = settings.soft_limit.a } },
         .{ .intensity = .unknown, .soft_limit = .{ .known = settings.soft_limit.b } },
     );
-    inner.state_mod.settings = .{ .known = settings };
-    inner.state_mod.pattern = null;
+    inner.state.settings = .{ .known = settings };
+    inner.state.pattern = null;
     inner.state_mutex.unlock(inner.io);
 
     inner.timer_tasks = .init;
@@ -1165,7 +1168,7 @@ fn handleReconnectFailed(inner: *Inner, attempts: u32) !void {
     inner.reconnect_tasks.cancel(inner.io);
     inner.reconnect_running = false;
     inner.state_mutex.lockUncancelable(inner.io);
-    inner.state_mod.common.connection = .disconnected;
+    inner.state.common.connection = .disconnected;
     inner.state_mutex.unlock(inner.io);
     inner.events.publish(inner.io, .{ .reconnect_failed = .{ .attempts = attempts } });
     inner.events.publish(inner.io, .{ .device = .{ .connection_changed = .disconnected } });
@@ -1194,6 +1197,17 @@ fn latestB0(link: *transport.mock.MockLink) ?transport.mock.WriteRecord {
     }
     return found;
 }
+fn waitForCommand(link: *transport.mock.MockLink, start: usize) !transport.mock.WriteRecord {
+    var index = start;
+    for (0..200) |_| {
+        while (link.writeAt(std.testing.io, index)) |record| : (index += 1) {
+            if (record.data.len == 20 and record.data[0] == 0xB0 and record.data[1] >> 4 != 0) return record;
+        }
+        try std.Io.sleep(std.testing.io, .fromMilliseconds(2), .awake);
+    }
+    return error.Timeout;
+}
+
 
 test "session ACK round trip and stop" {
     const core_mod = @import("pulselink_core");
@@ -1218,16 +1232,8 @@ test "session ACK round trip and stop" {
     const value = core_mod.Intensity.init(10) catch unreachable;
     const request_id = session.setIntensity(std.testing.io, .a, value) catch unreachable;
 
-    std.Io.sleep(std.testing.io, .fromMilliseconds(30), .awake) catch {};
     const link = mock.last_link orelse unreachable;
-    var seq: u8 = 0;
-    var index: usize = 0;
-    while (link.writeAt(std.testing.io, index)) |record| : (index += 1) {
-        if (record.data.len == 20 and record.data[0] == 0xB0) {
-            seq = (record.data[1] >> 4) & 0x0f;
-        }
-    }
-    try std.testing.expect(seq != 0);
+    const seq = (try waitForCommand(link, 0)).data[1] >> 4;
     link.pushNotification(std.testing.io, core_mod.Uuid.from16(0x150B), &.{ 0xB1, seq, 10, 0 }) catch unreachable;
     const result = session.wait(std.testing.io, request_id, .fromSeconds(1)) catch unreachable;
     try std.testing.expectEqual(@as(u8, 10), result.intensity.applied.value());
@@ -1291,9 +1297,13 @@ test "session plays a pattern and stops" {
     const play_result = session.wait(std.testing.io, play_id, .fromSeconds(1)) catch unreachable;
     try std.testing.expect(play_result == .play);
 
-    const stop_id = session.stop(std.testing.io) catch unreachable;
-    const stop_result = session.wait(std.testing.io, stop_id, .fromSeconds(1)) catch unreachable;
-    try std.testing.expect(stop_result == .stop);
+    const link = mock.last_link.?;
+    const start = link.writeCount(std.testing.io);
+    const stop_id = try session.stop(std.testing.io);
+    const seq = (try waitForCommand(link, start)).data[1] >> 4;
+    try link.pushNotification(std.testing.io, core_mod.Uuid.from16(0x150B), &.{ 0xB1, seq, 0, 0 });
+    const result = try session.wait(std.testing.io, stop_id, .fromSeconds(1));
+    try std.testing.expectEqual(StopOutcome.acknowledged, result.stop);
 }
 
 test "adjust sends relative magnitude and uses B1 baseline" {
@@ -1319,8 +1329,7 @@ test "adjust sends relative magnitude and uses B1 baseline" {
     try waitForIntensity(&session, .a, 50);
 
     const request_id = session.adjustIntensity(std.testing.io, .a, try core_mod.IntensityDelta.init(10)) catch unreachable;
-    std.Io.sleep(std.testing.io, .fromMilliseconds(30), .awake) catch {};
-    const b0 = latestB0(link) orelse return error.TestUnexpectedResult;
+    const b0 = try waitForCommand(link, 0);
     try std.testing.expectEqual(@as(u8, 0b01), (b0.data[1] >> 2) & 0b11);
     try std.testing.expectEqual(@as(u8, 10), b0.data[2]);
     const seq = (b0.data[1] >> 4) & 0x0f;

@@ -7,6 +7,7 @@ import top.chiloven.pulselink.transport.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal class SessionCore(
     val backend: Backend,
@@ -37,7 +38,9 @@ internal class SessionCore(
     var playJob: Job? = null
     var playId: PatternId? = null
     var playHandle: PlayHandle? = null
+    @Volatile
     var closed: Boolean = false
+        private set
     var nextPatternId: Long = 0L
 
     val ackTracker = AckTracker()
@@ -48,29 +51,44 @@ internal class SessionCore(
     val playbackController = PlaybackController(this)
     val reconnectController = ReconnectController(this)
 
-    fun currentState(): CoyoteV3State = mutableState.value
+    fun currentState(): CoyoteV3State =
+        mutableState.value
 
-    fun updateState(transform: (CoyoteV3State) -> CoyoteV3State) {
-        mutableState.value = transform(mutableState.value)
-    }
+    fun updateState(transform: (CoyoteV3State) -> CoyoteV3State) =
+        mutableState.update(transform)
 
-    suspend fun emit(event: CoyoteV3Event) {
+    suspend fun emit(event: CoyoteV3Event) =
         mutableEvents.emit(event)
-    }
 
     fun tryEmit(event: CoyoteV3Event) {
         mutableEvents.tryEmit(event)
     }
 
-    fun checkOpen() {
-        if (closed) throw RuntimeException.Closed()
-    }
+    fun checkOpen(): Unit =
+        if (closed)
+            throw RuntimeException.Closed()
+        else
+            Unit
 
     suspend fun initialize() {
         initialization.run()
     }
 
-    suspend fun updateBattery(battery: BatteryLevel) {
+    fun applySettings(settings: CoyoteV3Settings) =
+        updateState { state ->
+            val (a, b) = state.common.channels
+            state.copy(
+                common = state.common.copy(
+                    channels = ChannelMap(
+                        a.copy(softLimit = Observed.Known(settings.softLimit.a)),
+                        b.copy(softLimit = Observed.Known(settings.softLimit.b)),
+                    ),
+                ).touch(),
+                settings = Observed.Known(settings),
+            )
+        }
+
+    fun updateBattery(battery: BatteryLevel) {
         updateState {
             it.copy(
                 common = it.common.copy(
@@ -82,31 +100,58 @@ internal class SessionCore(
         tryEmit(CoyoteV3Event.Device(DeviceEvent.BatteryChanged(BatteryState(battery))))
     }
 
+    @Synchronized
     fun close() {
         if (closed) return
         closed = true
-        playJob?.cancel()
         notifyJob?.cancel()
         batteryJob?.cancel()
-        scope.launch {
-            runCatching {
+        shutdownJob.start()
+    }
+
+    suspend fun shutdown() {
+        close()
+        shutdownJob.join()
+    }
+
+    private val shutdownJob = scope.launch(start = CoroutineStart.LAZY) {
+        playbackController.cancel(PlayEndReason.Shutdown)
+        writeMutex.withLock {
+            ackTracker.close()
+            try {
+                val zero = IntensityOp.Set(Intensity.MIN)
                 link.write(
                     GattCharacteristic(SERVICE_CONTROL, CHAR_WRITE),
                     B0Command(
                         Sequence.ZERO,
-                        StereoIntensityOp(
-                            IntensityOp.Set(Intensity.MIN),
-                            IntensityOp.Set(Intensity.MIN)
-                        ),
+                        StereoIntensityOp(zero, zero),
                         StereoWaveform.silent(),
                     ).encode(),
                     WriteMode.Auto,
                 )
-                link.disconnect()
+            } catch (error: Exception) {
+                tryEmit(CoyoteV3Event.Device(DeviceEvent.Error(error.message ?: "Stop failed")))
             }
-            emit(CoyoteV3Event.Closed)
-            scope.cancel()
+            try {
+                link.disconnect()
+            } catch (error: Exception) {
+                tryEmit(
+                    CoyoteV3Event.Device(
+                        DeviceEvent.Error(
+                            error.message ?: "Disconnect failed",
+                        ),
+                    ),
+                )
+            }
         }
+        updateState {
+            it.copy(
+                common = it.common.copy(connection = ConnectionState.Disconnected)
+                        .touch(),
+            )
+        }
+        tryEmit(CoyoteV3Event.Closed)
+        scope.cancel()
     }
 
 }

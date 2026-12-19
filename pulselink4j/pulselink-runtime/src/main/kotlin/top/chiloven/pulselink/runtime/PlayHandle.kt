@@ -3,7 +3,10 @@ package top.chiloven.pulselink.runtime
 import kotlinx.coroutines.CompletableDeferred
 
 /** A handle for one pattern playback. */
-public class PlayHandle internal constructor(public val id: PatternId) {
+public class PlayHandle internal constructor(
+    public val id: PatternId,
+    private val stopPlayback: suspend (PatternId) -> Unit,
+) {
 
     private val completion = CompletableDeferred<PlayEndReason>()
 
@@ -16,7 +19,8 @@ public class PlayHandle internal constructor(public val id: PatternId) {
 
     /** Stops playback and returns its end reason. */
     public suspend fun stop(): PlayEndReason {
-        finish(PlayEndReason.Stopped)
+        if (!isFinished)
+            stopPlayback(id)
         return completion.await()
     }
 

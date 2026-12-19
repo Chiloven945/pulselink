@@ -182,7 +182,7 @@ async fn paw_prints_sends_no_trigger_and_decodes_battery() {
         .into_iter()
         .find(|write| write.characteristic == PAW_WRITE)
         .expect("no-trigger write");
-    assert_eq!(&write.data[..3], &[0x50, 1, 0x00]);
+    assert_eq!(&write.data[..3], &[0x50, 0, 0x00]);
 
     sleep(Duration::from_millis(20)).await;
     let info = Message51 {
@@ -198,4 +198,53 @@ async fn paw_prints_sends_no_trigger_and_decodes_battery() {
     let snapshot = session.snapshot();
     assert_eq!(snapshot.battery.value().map(|b| b.get()), Some(77));
     assert!(events.try_recv().is_ok());
+}
+
+#[tokio::test]
+async fn failed_writes_do_not_change_other_channels_or_skip_stop_commands() {
+    use pulselink_protocol::coyote::v2::{CHAR_PWM_A34, CHAR_PWM_B34};
+    use pulselink_transport::{GattLink, TransportError};
+
+    let device = discovered("D-LAB ESTIM01", SERVICE_PWM);
+    let link = MockLink::new(device.id.clone());
+    let client = client_with(&link, vec![device.clone()]);
+    let LocalSession::CoyoteV2(session) = client.connect(&device).await.expect("connect") else {
+        panic!("expected Coyote V2");
+    };
+    link.fail_next_write(TransportError::Timeout);
+    assert!(
+        session
+            .set_intensity(Channel::A, CoyoteV2Intensity::MAX)
+            .await
+            .is_err()
+    );
+    session
+        .set_intensity(Channel::B, CoyoteV2Intensity::new(10).expect("intensity"))
+        .await
+        .expect("B");
+    assert_eq!(link.writes()[1].data, [10, 0, 0]);
+
+    link.fail_next_write(TransportError::Timeout);
+    assert!(session.shutdown().await.is_err());
+    session.shutdown().await.expect("idempotent shutdown");
+    let writes = link.writes();
+    let stop: Vec<_> = writes[2..].iter().map(|w| w.characteristic).collect();
+    assert_eq!(stop, [CHAR_PWM_AB2, CHAR_PWM_A34, CHAR_PWM_B34]);
+    assert!(!link.is_connected());
+}
+
+#[tokio::test]
+async fn invalid_vibration_does_not_poison_the_other_channel() {
+    let device = discovered("47L127000", SERVICE_CONTROL);
+    let link = MockLink::new(device.id.clone());
+    let client = client_with(&link, vec![device.clone()]);
+    let LocalSession::Opossum(session) = client.connect(&device).await.expect("connect") else {
+        panic!("expected Opossum");
+    };
+    assert!(session.set_pulse(Channel::A, [101; 4]).await.is_err());
+    session.set_pulse(Channel::B, [9; 4]).await.expect("B");
+    let writes = link.writes();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(&writes[0].data[8..12], &[0; 4]);
+    session.shutdown().await.expect("shutdown");
 }

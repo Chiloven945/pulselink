@@ -102,16 +102,26 @@ public sealed class CoyoteV2Session : DeviceSession
             _intensity = null;
         }
 
-        await Link
-            .SendAsync(IntensityAddress, PwmCodec.Encode(default), token)
-            .ConfigureAwait(false);
-        lock (StateLock)
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+        var zero = new byte[3];
+        foreach (var address in new[] { IntensityAddress, Pulses.A, Pulses.B })
         {
-            _intensity = default(ChannelPair<CoyoteV2Intensity>);
+            try
+            {
+                await Link.SendAsync(address, zero, token).ConfigureAwait(false);
+                if (address == IntensityAddress)
+                    lock (StateLock)
+                    {
+                        _intensity = default(ChannelPair<CoyoteV2Intensity>);
+                    }
+            }
+            catch (Exception error) when (!token.IsCancellationRequested)
+            {
+                failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+            }
         }
 
-        await Link.SendAsync(Pulses.A, new byte[3], token).ConfigureAwait(false);
-        await Link.SendAsync(Pulses.B, new byte[3], token).ConfigureAwait(false);
+        failure?.Throw();
     }
 
     protected override void Complete()

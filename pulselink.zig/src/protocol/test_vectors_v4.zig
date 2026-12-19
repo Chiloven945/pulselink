@@ -122,7 +122,8 @@ fn runCases(comptime path: []const u8) !void {
             }
         } else if (std.mem.eql(u8, kind, "device_operate_result")) {
             const result = try v4.DeviceOperateResult.fromValue(arena.allocator(), input);
-            _ = result;
+            try std.testing.expectEqualStrings((try field(expect_object, "action")).string, actionName(result.action));
+            try std.testing.expectEqualStrings((try field(expect_object, "reason")).string, result.reason.toString());
         } else if (std.mem.eql(u8, kind, "relay_frame_invalid")) {
             _ = v4.RelayFrame.fromValue(arena.allocator(), input) catch continue;
             return error.ExpectedError;
@@ -132,7 +133,7 @@ fn runCases(comptime path: []const u8) !void {
         } else if (std.mem.eql(u8, kind, "device_operate_invalid")) {
             _ = v4.DeviceOperate.fromValue(arena.allocator(), input) catch continue;
             return error.ExpectedError;
-        }
+        } else return error.UnknownCase;
     }
 }
 
