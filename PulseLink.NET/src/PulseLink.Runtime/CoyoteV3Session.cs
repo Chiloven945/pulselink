@@ -11,17 +11,20 @@ public sealed partial class CoyoteV3Session : IDeviceSession
     private readonly IBluetoothCentral _central;
     private readonly EventStream<CoyoteV3State> _changes = new();
     private readonly IPlaybackClock _clock;
+    private readonly EventStream<CoyoteV3Event> _events = new();
     private readonly SemaphoreSlim _intensity = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly CoyoteV3Options _options;
     private readonly List<IAsyncDisposable> _subscriptions = [];
     private readonly Lock _sync = new();
     private readonly SemaphoreSlim _writes = new(1, 1);
+    private long _batteryRevision;
     private Task? _closing;
     private Action? _disconnectHandler;
     private CancellationTokenSource _generation = new();
     private IGattConnection? _link;
     private Task _recovery = Task.CompletedTask;
+    private bool _releaseOnly;
     private BfCommand _settings;
     private CoyoteV3State _state = new(ConnectionState.Connecting);
     private Task? _stopping;
@@ -72,6 +75,54 @@ public sealed partial class CoyoteV3Session : IDeviceSession
     public IAsyncEnumerable<CoyoteV3State> EventsAsync(CancellationToken token = default)
     {
         return _changes.ReadAsync(token);
+    }
+
+    public event Action<CoyoteV3Event> SessionEvent
+    {
+        add => _events.Received += value;
+        remove => _events.Received -= value;
+    }
+
+    public IAsyncEnumerable<CoyoteV3Event> SessionEventsAsync(CancellationToken token = default)
+    {
+        return _events.ReadAsync(token);
+    }
+
+    public async Task<BatteryLevel> RefreshBatteryAsync(CancellationToken token = default)
+    {
+        using var request = Begin(token);
+        await _writes.WaitAsync(request.Token).ConfigureAwait(false);
+        try
+        {
+            IGattConnection current;
+            long revision;
+            lock (_sync)
+            {
+                request.Token.ThrowIfCancellationRequested();
+                current = _link ?? throw new DeviceDisconnectedException();
+                revision = _batteryRevision;
+            }
+
+            request.CancelAfter(_options.WriteTimeout);
+            var bytes = await current.ReadAsync(Battery, request.Token).ConfigureAwait(false);
+            var level = BatteryCodec.Decode(bytes);
+            lock (_sync)
+            {
+                request.Token.ThrowIfCancellationRequested();
+                if (_link != current) throw new DeviceDisconnectedException();
+                if (revision != _batteryRevision && _state.Battery is { } newer) return newer;
+                Update(
+                    _state with
+                    {
+                        Battery = level
+                    });
+                return level;
+            }
+        }
+        finally
+        {
+            _writes.Release();
+        }
     }
 
     public static async Task<CoyoteV3Session> ConnectAsync(
@@ -169,19 +220,25 @@ public sealed partial class CoyoteV3Session : IDeviceSession
             {
                 if (battery)
                 {
+                    var level = BatteryCodec.Decode(data.Span);
+                    _batteryRevision++;
                     Update(
                         _state with
                         {
-                            Battery = BatteryCodec.Decode(data.Span)
+                            Battery = level
                         });
                     return;
                 }
 
                 var response = B1Response.Decode(data.Span);
                 var match = response.Sequence == _state.PendingSequence && _pending != null;
+                if (!match && response.Sequence != 0 && _state.PendingSequence is { } expected)
+                    _events.Publish(
+                        new CoyoteV3Event.SequenceMismatch(expected, response.Sequence));
                 Update(
                     _state with
                     {
+                        LastResponse = response,
                         Actual = response.Actual,
                         PendingSequence = match ? null : _state.PendingSequence
                     });
@@ -214,32 +271,80 @@ public sealed partial class CoyoteV3Session : IDeviceSession
             var error = new DeviceDisconnectedException();
             Update(new CoyoteV3State(ConnectionState.Degraded, LastError: error));
             _pending?.TrySetException(error);
+            if (CurrentPlayback is { } active) active.RequestedEnd ??= PlaybackEndReason.LinkLost;
             _generation.Cancel();
             if (previous == ConnectionState.Ready && !_lifetime.IsCancellationRequested)
-            {
-                var prior = _recovery;
-                _recovery = Task.Run(async () =>
-                {
-                    await prior.ConfigureAwait(false);
-                    await RecoverAsync().ConfigureAwait(false);
-                });
-            }
+                ScheduleRecovery(_options.Reconnect.MaxAttempts, false);
         }
     }
 
-    private async Task RecoverAsync()
+    /// <summary>
+    /// Joins recovery or starts a fresh connection after link loss. Cancellation ends
+    /// only this wait.
+    /// </summary>
+    public async Task ReconnectAsync(CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        Task recovery;
+        lock (_sync)
+        {
+            if (_closing == null && !_lifetime.IsCancellationRequested)
+            {
+                if (_state.Connection == ConnectionState.Ready)
+                    return;
+                if (_recovery.IsCompleted || _releaseOnly)
+                    ScheduleRecovery(Math.Max(1, _options.Reconnect.MaxAttempts), true);
+                recovery = _recovery;
+            }
+            else
+            {
+                throw new ObjectDisposedException(nameof(CoyoteV3Session));
+            }
+        }
+
+        if (token.CanBeCanceled && !recovery.IsCompleted)
+        {
+            var cancelled =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var registration = token.Register(() => cancelled.TrySetCanceled(token));
+            await Task.WhenAny(recovery, cancelled.Task).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+        }
+
+        await recovery.ConfigureAwait(false);
+        var state = State;
+        if (state.Connection != ConnectionState.Ready)
+            throw new TransportException("Coyote reconnection failed.", state.LastError);
+    }
+
+    private void ScheduleRecovery(int attempts, bool immediate)
+    {
+        _releaseOnly = attempts == 0;
+        var prior = _recovery;
+        _recovery = Task.Run(async () =>
+        {
+            await prior.ConfigureAwait(false);
+            await RecoverAsync(attempts, immediate).ConfigureAwait(false);
+        });
+    }
+
+    private async Task RecoverAsync(int attempts, bool immediate)
     {
         var token = _lifetime.Token;
         var policy = _options.Reconnect;
         var delay = policy.InitialDelayMs;
         await ReleaseAsync().ConfigureAwait(false);
         for (var attempt = 0;
-             attempt < policy.MaxAttempts && !token.IsCancellationRequested;
+             attempt < attempts && !token.IsCancellationRequested;
              attempt++)
             try
             {
+                var wait = immediate && attempt == 0
+                    ? TimeSpan.Zero
+                    : TimeSpan.FromMilliseconds(delay);
                 lock (_sync)
                 {
+                    _events.Publish(new CoyoteV3Event.Reconnecting(attempt + 1, wait));
                     Update(
                         _state with
                         {
@@ -247,9 +352,8 @@ public sealed partial class CoyoteV3Session : IDeviceSession
                         });
                 }
 
-                await _clock
-                    .DelayAsync(TimeSpan.FromMilliseconds(delay), token)
-                    .ConfigureAwait(false);
+                if (wait > TimeSpan.Zero)
+                    await _clock.DelayAsync(wait, token).ConfigureAwait(false);
                 await _intensity.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
@@ -260,6 +364,7 @@ public sealed partial class CoyoteV3Session : IDeviceSession
                     }
 
                     await InitializeAsync(token).ConfigureAwait(false);
+                    _events.Publish(new CoyoteV3Event.Reconnected());
                     return;
                 }
                 finally
@@ -275,11 +380,14 @@ public sealed partial class CoyoteV3Session : IDeviceSession
                     Update(new CoyoteV3State(ConnectionState.Degraded, LastError: error));
                 }
 
-                delay = (int)Math.Min((long)delay * 2, policy.MaxDelayMs);
+                if (!immediate || attempt != 0)
+                    delay = (int)Math.Min((long)delay * 2, policy.MaxDelayMs);
             }
 
         lock (_sync)
         {
+            if (attempts > 0 && !token.IsCancellationRequested && _state.LastError is { } failure)
+                _events.Publish(new CoyoteV3Event.ReconnectFailed(attempts, failure));
             Update(
                 _state with
                 {
@@ -316,7 +424,22 @@ public sealed partial class CoyoteV3Session : IDeviceSession
             }
 
         _subscriptions.Clear();
-        if (current != null) await current.DisposeAsync().ConfigureAwait(false);
+        if (current == null) return;
+        try
+        {
+            await current.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            lock (_sync)
+            {
+                Update(
+                    _state with
+                    {
+                        LastError = error
+                    });
+            }
+        }
     }
 
     private CancellationTokenSource Begin(CancellationToken token)
@@ -432,6 +555,8 @@ public sealed partial class CoyoteV3Session : IDeviceSession
                 }
 
                 _changes.Complete();
+                _events.Complete();
+                _timings.Complete();
                 _lifetime.Dispose();
                 _generation.Dispose();
             }

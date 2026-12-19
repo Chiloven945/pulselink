@@ -1,3 +1,4 @@
+using System.Globalization;
 using Newtonsoft.Json.Linq;
 using PulseLink.WebSockets.Protocol;
 
@@ -6,10 +7,12 @@ namespace PulseLink.WebSockets;
 public sealed class AppClient
 {
     private readonly Dictionary<string, RemoteDevice> _devices = [];
+    private readonly List<string> _order = [];
     private readonly Dictionary<string, Pending> _requests = [];
     private readonly PulseLinkSocket _socket;
     private readonly Lock _sync = new();
     private bool _detached;
+    private long _revision;
 
     internal AppClient(PulseLinkSocket socket, string id)
     {
@@ -37,7 +40,18 @@ public sealed class AppClient
         {
             lock (_sync)
             {
-                return [.. _devices.Values];
+                return [.. _order.Select(slot => _devices[slot])];
+            }
+        }
+    }
+
+    public IReadOnlyList<RemoteDeviceSnapshot> Snapshots
+    {
+        get
+        {
+            lock (_sync)
+            {
+                return [.. _order.Select(slot => _devices[slot].Snapshot)];
             }
         }
     }
@@ -52,6 +66,14 @@ public sealed class AppClient
         }
     }
 
+    public RemoteDeviceSnapshot? GetSnapshot(string slotId)
+    {
+        lock (_sync)
+        {
+            return _devices.TryGetValue(slotId, out var device) ? device.Snapshot : null;
+        }
+    }
+
     public async Task<IReadOnlyList<RemoteDevice>> GetDevicesAsync(
         CancellationToken token = default)
     {
@@ -62,6 +84,18 @@ public sealed class AppClient
     public Task PingAsync(CancellationToken token = default)
     {
         return RequestAsync("ping", null, token);
+    }
+
+    public async Task<long> PingTimestampAsync(CancellationToken token = default)
+    {
+        var reply = await RequestAsync("ping", null, token).ConfigureAwait(false);
+        return long.TryParse(
+            reply["timestamp"]?.ToString(),
+            NumberStyles.Integer,
+            CultureInfo.InvariantCulture,
+            out var timestamp)
+            ? timestamp
+            : throw new ProtocolException("Expected a numeric ping response.");
     }
 
     public Task ClearAsync(CancellationToken token = default)
@@ -171,19 +205,32 @@ public sealed class AppClient
                             call.Reply.TrySetException(new RpcException(V4.Text(obj, "error")));
                             break;
                         }
-                        case ("ping", { Type: JTokenType.Integer }):
+                        case ("ping", { Type: JTokenType.Integer or JTokenType.String } ping):
                         {
-                            call.Reply.TrySetResult(new JObject());
+                            call.Reply.TrySetResult(
+                                new JObject
+                                {
+                                    ["timestamp"] = ping
+                                });
                             break;
                         }
                         case ("devices.get", JObject result):
                         {
-                            Apply(
-                                new JObject
-                                {
-                                    ["ev"] = "devices.snapshot",
-                                    ["devices"] = result["devices"]
-                                });
+                            try
+                            {
+                                Apply(
+                                    new JObject
+                                    {
+                                        ["ev"] = "devices.snapshot",
+                                        ["devices"] = result["devices"]
+                                    });
+                            }
+                            catch (ProtocolException error)
+                            {
+                                call.Reply.TrySetException(error);
+                                throw;
+                            }
+
                             call.Reply.TrySetResult(result);
                             break;
                         }
@@ -211,38 +258,54 @@ public sealed class AppClient
         var type = V4.Event(obj);
         if (type == AppEventType.SlotsPatch)
         {
+            _revision++;
             foreach (var patch in V4.Objects(obj, "slots"))
                 if (_devices.TryGetValue(V4.Text(patch, "slotId"), out var device))
-                    device.Merge(patch);
+                    device.Merge(patch, _revision);
             return;
         }
 
         if (type is not (AppEventType.DevicesSnapshot or AppEventType.DevicesPatch)) return;
+        _revision++;
         var full = type == AppEventType.DevicesSnapshot;
         var incoming = V4.Objects(obj, full ? "devices" : "added", !full).ToArray();
+        var added = new HashSet<string>();
         if (full)
         {
             var keep = new HashSet<string>(incoming.Select(i => V4.Text(i, "slotId")));
-            foreach (
-                var key in _devices
-                    .Keys
-                    .Where(k => !keep.Contains(k))
-                    .ToArray())
-                _devices.Remove(key);
+            foreach (var key in _order)
+                if (!keep.Contains(key))
+                    Remove(key);
+            _order.Clear();
         }
         else if (obj["removed"] is JArray removed)
         {
             foreach (var item in removed)
-                _devices.Remove((string)item!);
+                Remove((string)item!);
+            _order.RemoveAll(slot => !_devices.ContainsKey(slot));
         }
 
         foreach (var item in incoming)
         {
             var slot = V4.Text(item, "slotId");
-            if (_devices.TryGetValue(slot, out var device) && device.Type == V4.Text(item, "type"))
-                device.Replace(item);
-            else _devices[slot] = new RemoteDevice(this, item);
+            var exists = _devices.TryGetValue(slot, out var device);
+            if ((full || !exists) && added.Add(slot)) _order.Add(slot);
+            if (device != null && device.Type == V4.Text(item, "type"))
+            {
+                device.Replace(item, _revision);
+            }
+            else
+            {
+                device?.Detach();
+                _devices[slot] = new RemoteDevice(this, item, _revision);
+            }
         }
+    }
+
+    private void Remove(string slot)
+    {
+        if (!_devices.Remove(slot, out var device)) return;
+        device.Detach();
     }
 
     internal void Detach()
@@ -250,7 +313,9 @@ public sealed class AppClient
         lock (_sync)
         {
             _detached = true;
+            foreach (var device in _devices.Values) device.Detach();
             _devices.Clear();
+            _order.Clear();
             foreach (var call in _requests.Values)
                 call.Reply.TrySetException(new AppDisconnectedException());
             _requests.Clear();

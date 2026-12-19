@@ -24,6 +24,10 @@ public sealed partial class CoyoteV3Session
             if (_state.Connection != ConnectionState.Ready)
                 throw new DeviceDisconnectedException();
 
+            if (CurrentPlayback is { } active)
+                active.RequestedEnd ??= _lifetime.IsCancellationRequested
+                    ? PlaybackEndReason.Shutdown
+                    : PlaybackEndReason.Stopped;
             _generation.Cancel();
             _generation.Dispose();
             _generation = new CancellationTokenSource();
@@ -133,6 +137,9 @@ public sealed partial class CoyoteV3Session
                 lock (_sync)
                 {
                     if (current != null && _link == current)
+                    {
+                        if (error is IntensityAckTimeoutException)
+                            _events.Publish(new CoyoteV3Event.AckTimeout(_sequence));
                         Update(
                             _state with
                             {
@@ -140,6 +147,7 @@ public sealed partial class CoyoteV3Session
                                 Actual = null,
                                 LastError = error
                             });
+                    }
                 }
 
                 throw;
@@ -158,28 +166,81 @@ public sealed partial class CoyoteV3Session
         }
     }
 
-    public async Task ConfigureAsync(BfCommand command, CancellationToken token = default)
+    public Task ConfigureAsync(BfCommand command, CancellationToken token = default)
+    {
+#if NET8_0_OR_GREATER
+        ArgumentNullException.ThrowIfNull(command);
+#else
+        if (command == null) throw new ArgumentNullException(nameof(command));
+#endif
+        return ChangeSettingsAsync(_ => command, token);
+    }
+
+    /// <summary>Writes a persistent BF soft limit, preserving the other channel and balances.</summary>
+    public Task SetSoftLimitAsync(
+        Channel channel,
+        Intensity limit,
+        CancellationToken token = default)
+    {
+        return ChangeSettingsAsync(
+            settings => settings with
+            {
+                SoftLimits = settings.SoftLimits.With(channel, limit)
+            },
+            token);
+    }
+
+    public Task SetBalanceAsync(
+        ChannelPair<byte> frequency,
+        ChannelPair<byte> intensity,
+        CancellationToken token = default)
+    {
+        return ChangeSettingsAsync(
+            settings => settings with
+            {
+                FrequencyA = frequency.A,
+                FrequencyB = frequency.B,
+                BalanceA = intensity.A,
+                BalanceB = intensity.B
+            },
+            token);
+    }
+
+    private async Task ChangeSettingsAsync(
+        Func<BfCommand, BfCommand> change,
+        CancellationToken token)
     {
         using var request = Begin(token);
         await _intensity.WaitAsync(request.Token).ConfigureAwait(false);
         try
         {
-            IGattConnection current;
-            lock (_sync)
+            await _writes.WaitAsync(request.Token).ConfigureAwait(false);
+            try
             {
-                current = _link ?? throw new DeviceDisconnectedException();
-            }
+                IGattConnection current;
+                BfCommand command;
+                lock (_sync)
+                {
+                    request.Token.ThrowIfCancellationRequested();
+                    current = _link ?? throw new DeviceDisconnectedException();
+                    command = change(_settings);
+                }
 
-            await SendAsync(current, command.Encode(), request.Token).ConfigureAwait(false);
-            lock (_sync)
+                await WriteLockedAsync(current, command.Encode()).ConfigureAwait(false);
+                lock (_sync)
+                {
+                    if (_link != current) throw new DeviceDisconnectedException();
+                    _settings = command;
+                    Update(
+                        _state with
+                        {
+                            AppliedSettings = command
+                        });
+                }
+            }
+            finally
             {
-                if (_link != current) throw new DeviceDisconnectedException();
-                _settings = command;
-                Update(
-                    _state with
-                    {
-                        AppliedSettings = _settings
-                    });
+                _writes.Release();
             }
         }
         finally

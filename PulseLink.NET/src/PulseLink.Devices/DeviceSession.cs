@@ -10,8 +10,9 @@ public abstract class DeviceSession : IDeviceSession
     private static readonly GattAddress BatteryAddress = new(0x180A, 0x1500);
 
     private readonly List<IAsyncDisposable> _subscriptions = [];
-    private readonly Lock _sync = new();
     private readonly SemaphoreSlim _writes = new(1, 1);
+    private BatteryLevel? _battery;
+    private long _batteryRevision;
 
     private Task? _closing;
     private CancellationTokenSource _commands = new();
@@ -26,7 +27,30 @@ public abstract class DeviceSession : IDeviceSession
     }
 
     protected IGattConnection Link { get; }
-    public BatteryLevel? Battery { get; protected set; }
+    private protected Lock StateLock { get; } = new();
+
+    public BatteryLevel? Battery
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return _battery;
+            }
+        }
+        protected set
+        {
+            lock (StateLock)
+            {
+                _batteryRevision++;
+                if (_battery == value) return;
+                _battery = value;
+                if (value is { } level) BatteryChanges.Publish(level);
+            }
+        }
+    }
+
+    public EventStream<BatteryLevel> BatteryChanges { get; } = new();
     public EventStream<Exception> Errors { get; } = new();
     public ConnectionState Connection => _connection;
     public DeviceId DeviceId => Link.DeviceId;
@@ -34,7 +58,7 @@ public abstract class DeviceSession : IDeviceSession
 
     public Task StopAsync(CancellationToken token = default)
     {
-        lock (_sync)
+        lock (StateLock)
         {
             if (_stopping is { IsCompleted: false }) return _stopping;
             token.ThrowIfCancellationRequested();
@@ -48,15 +72,46 @@ public abstract class DeviceSession : IDeviceSession
 
     public ValueTask DisposeAsync()
     {
-        lock (_sync)
+        lock (StateLock)
         {
             return new ValueTask(_closing ??= CloseAsync());
         }
     }
 
+    /// <summary>
+    /// Reads the battery characteristic on supporting devices. A newer notification takes
+    /// precedence.
+    /// </summary>
+    public async Task<BatteryLevel> RefreshBatteryAsync(CancellationToken token = default)
+    {
+        BatteryLevel result = default;
+        await RunAsync(async t => result = await ReadBatteryAsync(t).ConfigureAwait(false), token)
+            .ConfigureAwait(false);
+        return result;
+    }
+
+    private async Task<BatteryLevel> ReadBatteryAsync(CancellationToken token)
+    {
+        Link.Require(BatteryAddress, GattProperties.Read);
+        long revision;
+        lock (StateLock)
+        {
+            revision = _batteryRevision;
+        }
+
+        var value = BatteryCodec.Decode(
+            await Link.ReadAsync(BatteryAddress, token).ConfigureAwait(false));
+        lock (StateLock)
+        {
+            token.ThrowIfCancellationRequested();
+            if (revision == _batteryRevision) Battery = value;
+            return _battery ?? value;
+        }
+    }
+
     private void OnDisconnect()
     {
-        lock (_sync)
+        lock (StateLock)
         {
             _connection = ConnectionState.Disconnected;
             _commands.Cancel();
@@ -84,8 +139,7 @@ public abstract class DeviceSession : IDeviceSession
 
             await session.InitializeAsync(token).ConfigureAwait(false);
             if ((link.Properties(BatteryAddress) & GattProperties.Read) != 0)
-                session.Battery = BatteryCodec.Decode(
-                    await link.ReadAsync(BatteryAddress, token).ConfigureAwait(false));
+                await session.ReadBatteryAsync(token).ConfigureAwait(false);
 
             if ((link.Properties(BatteryAddress) & GattProperties.Notify) != 0)
                 await session
@@ -95,7 +149,7 @@ public abstract class DeviceSession : IDeviceSession
                         token)
                     .ConfigureAwait(false);
 
-            lock (session._sync)
+            lock (session.StateLock)
             {
                 if (session._connection == ConnectionState.Disconnected)
                     throw new DeviceDisconnectedException();
@@ -131,7 +185,12 @@ public abstract class DeviceSession : IDeviceSession
                     {
                         try
                         {
-                            receive(data);
+                            lock (StateLock)
+                            {
+                                if (_connection is ConnectionState.Ready
+                                    or ConnectionState.Initializing)
+                                    receive(data);
+                            }
                         }
                         catch (ProtocolException error)
                         {
@@ -157,7 +216,7 @@ public abstract class DeviceSession : IDeviceSession
     protected async Task RunAsync(Func<CancellationToken, Task> action, CancellationToken token)
     {
         CancellationTokenSource request;
-        lock (_sync)
+        lock (StateLock)
         {
             if (_closing != null
                 || _connection != ConnectionState.Ready
@@ -223,6 +282,7 @@ public abstract class DeviceSession : IDeviceSession
                 }
 
             Complete();
+            BatteryChanges.Complete();
             Errors.Complete();
             _connection = ConnectionState.Disconnected;
             await Link.DisposeAsync().ConfigureAwait(false);

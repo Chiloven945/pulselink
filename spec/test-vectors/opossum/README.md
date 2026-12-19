@@ -1,6 +1,6 @@
 # opossum test vectors
 
-Canonical JSON vectors for `opossum` will be added with the implementation.
+These synthetic cases follow the wire layouts in `spec/protocols/opossum`.
 
 Do not add guessed or fabricated vectors. Each case must be derived from documented wire behavior or
 a verified device observation.

@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "v10-no-trigger",
+      "kind": "paw.none",
+      "input": {
+        "color": 1
+      },
+      "expect": {
+        "hex": "5001000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "v10-info",
+      "kind": "paw.info",
+      "input": {
+        "hex": "51020164"
+      },
+      "expect": {
+        "color": 2,
+        "type": 1,
+        "battery": 100
+      }
+    },
+    {
+      "id": "v10-invalid-battery",
+      "kind": "paw.info",
+      "input": {
+        "hex": "51020165"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "v10-activated",
+      "kind": "paw.activated",
+      "input": {
+        "hex": "5A0304FF"
+      },
+      "expect": {
+        "color": 3,
+        "event": 4,
+        "parameter": 255
+      }
+    },
+    {
+      "id": "v11-raw-mode",
+      "kind": "paw.raw",
+      "input": {
+        "color": 2
+      },
+      "expect": {
+        "hex": "5002D00100000000000000000000000000"
+      }
+    },
+    {
+      "id": "v11-signed-axes",
+      "kind": "paw.sensor",
+      "input": {
+        "hex": "D002FF010380FF7F05"
+      },
+      "expect": {
+        "color": 2,
+        "sequence": 255,
+        "button": 1,
+        "acceleration": 3,
+        "x": -128,
+        "y": -1,
+        "z": 127,
+        "voltage": 5
+      }
+    },
+    {
+      "id": "v11-short-sensor",
+      "kind": "paw.sensor",
+      "input": {
+        "hex": "D002FF010380FF7F"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "v11-angles",
+      "kind": "paw.angles",
+      "input": {
+        "hex": "F161ECFF14000001FEFF000000FF"
+      },
+      "expect": {
+        "degrees": [
+          -10,
+          10,
+          127,
+          -1,
+          0,
+          -128
+        ]
+      }
+    }
+  ]
+}

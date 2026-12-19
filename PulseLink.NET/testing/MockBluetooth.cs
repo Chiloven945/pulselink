@@ -55,6 +55,7 @@ public sealed class MockGattConnection : IGattConnection
         | GattProperties.Write;
 
     public Func<byte[], CancellationToken, Task>? OnWrite { get; set; }
+    public Func<GattAddress, CancellationToken, Task<byte[]>>? OnRead { get; set; }
     public DeviceId DeviceId { get; internal set; } = new("mock");
     public int? NegotiatedMtu { get; set; } = 23;
     public event Action? Disconnected;
@@ -66,7 +67,9 @@ public sealed class MockGattConnection : IGattConnection
 
     public Task<byte[]> ReadAsync(GattAddress address, CancellationToken token)
     {
-        return Task.FromResult<byte[]>([80]);
+        token.ThrowIfCancellationRequested();
+        if (Disposed) throw new DeviceDisconnectedException();
+        return OnRead?.Invoke(address, token) ?? Task.FromResult<byte[]>([80]);
     }
 
     public async Task WriteAsync(

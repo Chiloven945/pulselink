@@ -35,6 +35,14 @@ public sealed partial class Vectors
         {
             switch (kind)
             {
+                case var _ when kind.StartsWith("v2.", StringComparison.Ordinal)
+                    || kind.StartsWith("paw.", StringComparison.Ordinal)
+                    || kind.StartsWith("civet.", StringComparison.Ordinal)
+                    || kind.StartsWith("opossum.", StringComparison.Ordinal):
+                {
+                    DeviceVector(kind, input, expect);
+                    break;
+                }
                 case "frequency.encode":
                 {
                     Assert.AreEqual(

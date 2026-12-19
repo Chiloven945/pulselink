@@ -58,6 +58,12 @@ public sealed class Pattern
 
     public PatternFrame this[int index] => _frames[index];
 
+    /// <summary>Creates an independent cursor. Pass null for continuous looping.</summary>
+    public PatternCursor CreateCursor(int? loops = 1)
+    {
+        return new PatternCursor(this, loops);
+    }
+
     public PatternFrame? At(TimeSpan elapsed, int loops = 1)
     {
 #if NET8_0_OR_GREATER
@@ -69,8 +75,46 @@ public sealed class Pattern
         if (elapsed < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(elapsed));
 #endif
+        return IndexAt(elapsed, loops) is { } index ? _frames[index] : null;
+    }
+
+    internal int? IndexAt(TimeSpan elapsed, int? loops)
+    {
         var index = elapsed.Ticks / (FrameMilliseconds * TimeSpan.TicksPerMillisecond);
-        return index / Count >= loops ? null : _frames[index % Count];
+        return index / Count >= loops ? null : (int)(index % Count);
+    }
+}
+
+public sealed class PatternCursor
+{
+    private readonly int? _loops;
+    private readonly Pattern _pattern;
+
+    internal PatternCursor(Pattern pattern, int? loops)
+    {
+        if (loops is <= 0) throw new ArgumentOutOfRangeException(nameof(loops));
+        _pattern = pattern;
+        _loops = loops;
+    }
+
+    public TimeSpan Elapsed { get; private set; }
+    public int? FrameIndex => _pattern.IndexAt(Elapsed, _loops);
+    public PatternFrame? Current => FrameIndex is { } index ? _pattern[index] : null;
+
+    public void Reset()
+    {
+        Elapsed = TimeSpan.Zero;
+    }
+
+    public PatternFrame? Advance(TimeSpan delta)
+    {
+#if NET8_0_OR_GREATER
+        ArgumentOutOfRangeException.ThrowIfLessThan(delta, TimeSpan.Zero);
+#else
+        if (delta < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(delta));
+#endif
+        Elapsed = delta > TimeSpan.MaxValue - Elapsed ? TimeSpan.MaxValue : Elapsed + delta;
+        return Current;
     }
 }
 

@@ -46,7 +46,15 @@ public sealed class SessionTests
         _link.Notify(0xB1, 0, 2, 0);
         Assert.AreEqual(2, session.State.Actual!.Value.A.Value);
 
+        var mismatch =
+            new TaskCompletionSource<CoyoteV3Event>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+        session.SessionEvent += e => mismatch.TrySetResult(e);
         _link.Notify(0xB1, 4, 4, 0);
+        Assert.AreEqual(
+            new CoyoteV3Event.SequenceMismatch(1, 4),
+            await mismatch.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.CancellationToken));
+        Assert.AreEqual(4, session.State.LastResponse!.Value.Sequence);
         Assert.AreEqual(4, session.State.Actual!.Value.A.Value);
         Assert.IsFalse(request.IsCompleted);
 
@@ -105,11 +113,17 @@ public sealed class SessionTests
                 TestContext.CancellationToken));
         _link.Notify(0xB1, 0, 5, 0);
         _link.AutoAck = false;
+        await using var events = session
+            .SessionEventsAsync(TestContext.CancellationToken)
+            .GetAsyncEnumerator(TestContext.CancellationToken);
+        var timeout = events.MoveNextAsync();
         await Assert.ThrowsAsync<IntensityAckTimeoutException>(() =>
             session.AdjustIntensityAsync(
                 Channel.A,
                 new IntensityDelta(2),
                 TestContext.CancellationToken));
+        Assert.IsTrue(await timeout);
+        Assert.AreEqual(new CoyoteV3Event.AckTimeout(1), events.Current);
         Assert.IsNull(session.State.Actual);
         Assert.HasCount(2, _link.Writes);
         _link.AutoAck = true;
@@ -138,6 +152,81 @@ public sealed class SessionTests
         await session.DisposeAsync();
         Assert.IsTrue(_link.Disposed);
         Assert.HasCount(18, _link.Writes);
+    }
+
+    [TestMethod]
+    public async Task ConcurrentSettingsUpdatesAndManualRecoveryPreserveOnlyTheLatestSettings()
+    {
+        var token = TestContext.CancellationToken;
+        var central = new MockBluetooth();
+        await using var session = await CoyoteV3Session.ConnectAsync(
+            central,
+            new DeviceId("manual"),
+            _options,
+            token: token);
+        var old = central.Latest!;
+        var unblock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        old.OnWrite = (_, t) => unblock.Task.WaitAsync(t);
+        var changeA = session.SetSoftLimitAsync(Channel.A, new Intensity(8), token);
+        var balance = session.SetBalanceAsync(
+            new ChannelPair<byte>(3, 4),
+            new ChannelPair<byte>(5, 6),
+            token);
+        var changeB = session.SetSoftLimitAsync(Channel.B, new Intensity(7), token);
+        unblock.SetResult();
+        await Task.WhenAll(changeA, balance, changeB);
+        var expected = new byte[]
+        {
+            0xBF,
+            8,
+            7,
+            3,
+            4,
+            5,
+            6
+        };
+        Assert.AreSequenceEqual(expected, old.Writes.Last().Data);
+        await session.SetIntensityAsync(Channel.A, new Intensity(5), token);
+        var attempts = 0;
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        central.Create = () =>
+        {
+            Interlocked.Increment(ref attempts);
+            return new MockGattConnection
+            {
+                OnWrite = (_, t) => ready.Task.WaitAsync(t)
+            };
+        };
+        old.Drop();
+        var first = session.ReconnectAsync(token);
+        var second = session.ReconnectAsync(token);
+        ready.SetResult();
+        await Task.WhenAll(first, second);
+        await session.ReconnectAsync(token);
+        Assert.AreEqual(1, attempts);
+        Assert.IsTrue(old.Disposed);
+        Assert.AreSequenceEqual(expected, central.Latest!.Writes.Single().Data);
+        Assert.IsNull(session.State.Actual);
+        Assert.IsNull(session.State.LastResponse);
+        Assert.AreEqual(ConnectionState.Ready, session.Connection);
+    }
+
+    [TestMethod]
+    public async Task FailedManualRecoveryCanBeRetriedWithoutRecreatingTheSession()
+    {
+        var token = TestContext.CancellationToken;
+        var central = new MockBluetooth();
+        await using var session = await CoyoteV3Session.ConnectAsync(
+            central,
+            new DeviceId("retry"),
+            token: token);
+        central.Create = () => throw new IOException("Unavailable");
+        central.Latest!.Drop();
+        await Assert.ThrowsAsync<TransportException>(() => session.ReconnectAsync(token));
+        Assert.AreEqual(ConnectionState.Disconnected, session.Connection);
+        central.Create = () => new MockGattConnection();
+        await session.ReconnectAsync(token);
+        Assert.AreEqual(ConnectionState.Ready, session.Connection);
     }
 
     [TestMethod]
@@ -193,7 +282,7 @@ public sealed class SessionTests
                 3,
                 0
             },
-            _link.Writes.Skip(2).Select(w => w.Data[8]).ToArray());
+            [.. _link.Writes.Skip(2).Select(w => w.Data[8])]);
         Assert.IsFalse(request.IsCompleted);
         _link.Notify(0xB1, 1, 1, 0);
         await request;

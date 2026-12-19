@@ -19,6 +19,13 @@ try
 {
     switch (args)
     {
+        case ["profile", var duration]
+            when int.TryParse(duration, out var seconds) && seconds is >= 1 and <= 3600:
+        {
+            await PlaybackProfile.RunAsync(seconds, token);
+            break;
+        }
+
         case [] or ["mock"]:
         {
             await using var mock = new MockBluetooth();
@@ -36,24 +43,57 @@ try
             break;
         }
 
-        case ["scan"] or ["probe", _]:
+        case ["watch"] or ["scan"] or ["probe", _]:
         {
             if (Environment.GetEnvironmentVariable("PULSELINK_HW") != "1")
                 throw new InvalidOperationException("Set PULSELINK_HW=1 for hardware access.");
 
             await using var client = new PulseLinkClient(new BluetoothBackend());
-            var devices = await client.ScanAsync(
-                DeviceProfiles.CoyoteV3,
-                TimeSpan.FromSeconds(5),
-                token);
-            foreach (var device in devices)
+            if (args[0] == "watch")
+            {
                 Console.WriteLine(
-                    $"{device.Id.Value} {device.Name ?? "(anonymous candidate)"}");
-
-            if (args.Length == 1)
+                    $"Watching V3 advertisements on {Environment.OSVersion}. Press Ctrl+C to stop.");
+                await foreach (var item in client.WatchAsync(DeviceProfiles.CoyoteV3, token))
+                    Console.WriteLine($"{item.Id.Value} {item.Name ?? "(anonymous candidate)"}");
                 break;
+            }
 
-            var selected = devices.Single(d => d.Id.Value == args[1]);
+            if (args[0] == "scan")
+            {
+                var devices = await client.ScanAsync(
+                    DeviceProfiles.CoyoteV3,
+                    TimeSpan.FromSeconds(5),
+                    token);
+                foreach (var device in devices)
+                    Console.WriteLine(
+                        $"{device.Id.Value} {device.Name ?? "(anonymous candidate)"}");
+                break;
+            }
+
+            DiscoveredDevice? selected = null;
+            using var search = CancellationTokenSource.CreateLinkedTokenSource(token);
+            search.CancelAfter(TimeSpan.FromSeconds(10));
+            try
+            {
+                await foreach (var item in client.WatchAsync(DeviceProfiles.CoyoteV3, search.Token))
+                {
+                    if (item.Id.Value != args[1]) continue;
+                    selected = item;
+                    break;
+                }
+            }
+            catch (OperationCanceledException) when (
+                !token.IsCancellationRequested && search.IsCancellationRequested)
+            {
+            }
+
+            if (selected == null)
+            {
+                Console.Error.WriteLine("The selected device was not found.");
+                return 1;
+            }
+
+            Console.WriteLine("Writing persistent zero BF soft limits to the selected V3.");
             await using var session = await client.ConnectCoyoteV3Async(selected, token: token);
 
             Console.WriteLine($"Connected, battery {session.State.Battery?.Value}%");
@@ -79,10 +119,16 @@ try
 
         default:
         {
-            Console.Error.WriteLine("Use mock, scan, probe <device-id> or ws <controller-url>.");
+            Console.Error.WriteLine(
+                "Use mock, profile <seconds>, watch, scan, probe <device-id> or ws <controller-url>.");
             return 2;
         }
     }
+}
+catch (TransportException error)
+{
+    Console.Error.WriteLine($"{error.Message} Check radio availability and OS permissions.");
+    return 1;
 }
 catch (OperationCanceledException) when (token.IsCancellationRequested)
 {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using PulseLink.Devices;
 using PulseLink.Runtime;
@@ -53,6 +54,87 @@ public sealed class PulseLinkClient(IBluetoothCentral central) : IAsyncDisposabl
             var batch = await ScanAsync(profile, TimeSpan.FromSeconds(2), token)
                 .ConfigureAwait(false);
             foreach (var device in batch) yield return device;
+        }
+    }
+
+    /// <summary>
+    /// Reports new and changed identities. Select a profile to include anonymous V3
+    /// candidates.
+    /// </summary>
+    public async IAsyncEnumerable<DiscoveredDevice> WatchAsync(
+        DeviceProfile? profile = null,
+        [EnumeratorCancellation] CancellationToken token = default)
+    {
+        var seen = new Dictionary<DeviceId, DiscoveredDevice>();
+        await foreach (var packet in AdvertisementsAsync(profile, token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            var device = DeviceProfiles.Identify(packet, profile);
+            if (device == null) continue;
+            if (seen.TryGetValue(device.Id, out var prior)
+                && (device == prior || (!prior.IsCandidate && device.IsCandidate))) continue;
+            seen[device.Id] = device;
+            yield return device;
+        }
+    }
+
+    private async IAsyncEnumerable<Advertisement> AdvertisementsAsync(
+        DeviceProfile? profile,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        if (central is IAdvertisementSource source && OpenStream(source, token) is { } live)
+        {
+            await using var stream = live;
+            while (true)
+            {
+                try
+                {
+                    if (!await stream.MoveNextAsync().ConfigureAwait(false)) yield break;
+                }
+                catch (NotSupportedException)
+                {
+                    break;
+                }
+
+                yield return stream.Current;
+            }
+        }
+
+        var filters = new List<ScanFilter>
+        {
+            new(profile?.Name)
+        };
+        if (profile == DeviceProfiles.CoyoteV3)
+            filters.Add(new ScanFilter(Service: profile.Service));
+        var window = TimeSpan.FromSeconds(2);
+        while (true)
+        {
+            var elapsed = Stopwatch.StartNew();
+            foreach (var filter in filters)
+            {
+                token.ThrowIfCancellationRequested();
+                var batch = await central.ScanAsync(filter, window, token).ConfigureAwait(false);
+                foreach (var packet in batch)
+                    if (filter.Matches(packet))
+                        yield return packet;
+            }
+
+            var remaining = window - elapsed.Elapsed;
+            if (remaining > TimeSpan.Zero) await Task.Delay(remaining, token).ConfigureAwait(false);
+        }
+    }
+
+    private static IAsyncEnumerator<Advertisement>? OpenStream(
+        IAdvertisementSource source,
+        CancellationToken token)
+    {
+        try
+        {
+            return source.WatchAdvertisementsAsync(token).GetAsyncEnumerator(token);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
         }
     }
 

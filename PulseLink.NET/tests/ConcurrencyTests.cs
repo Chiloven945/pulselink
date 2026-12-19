@@ -101,6 +101,128 @@ public class ConcurrencyTests
     }
 
     [TestMethod]
+    public async Task BatteryRefreshCannotOverwriteANewerNotificationOrBlockStop()
+    {
+        var token = TestContext.CancellationToken;
+        var central = new MockBluetooth();
+        await using var session = await CoyoteV3Session.ConnectAsync(
+            central,
+            new DeviceId("battery"),
+            token: token);
+        var link = central.Latest!;
+        var response =
+            new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        link.OnRead = (_, t) => response.Task.WaitAsync(t);
+        var refresh = session.RefreshBatteryAsync(token);
+        link.NotifyAt(new GattAddress(0x180A, 0x1500), 77);
+        response.SetResult([78]);
+        Assert.AreEqual(77, (await refresh).Value);
+        Assert.AreEqual(77, session.State.Battery!.Value.Value);
+        link.OnRead = (_, t) => new TaskCompletionSource<byte[]>().Task.WaitAsync(t);
+        var blocked = session.RefreshBatteryAsync(token);
+        await session.StopAsync(token);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => blocked);
+        Assert.AreEqual(15, link.Writes.Last().Data[1] & 15);
+    }
+
+    [TestMethod]
+    public async Task V2ChannelWritesUseLatestFeedbackEvenIfItArrivedDuringAWrite()
+    {
+        var token = TestContext.CancellationToken;
+        var link = new MockGattConnection();
+        await using var session = (CoyoteV2Session)await DeviceSession.ConnectAsync(
+            link,
+            DeviceKind.CoyoteV2,
+            token);
+        var characteristic = new GattAddress(0x180B, 0x1504);
+        var unblock = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        link.OnWrite = (_, t) => unblock.Task.WaitAsync(t);
+        var first = session.SetChannelIntensityAsync(Channel.A, new CoyoteV2Intensity(5), token);
+        var second = session.SetChannelIntensityAsync(Channel.B, new CoyoteV2Intensity(9), token);
+        link.NotifyAt(
+            characteristic,
+            PwmCodec.Encode(
+                new ChannelPair<CoyoteV2Intensity>(
+                    new CoyoteV2Intensity(7),
+                    new CoyoteV2Intensity(6))));
+        unblock.SetResult();
+        await Task.WhenAll(first, second);
+        Assert.AreEqual(
+            new ChannelPair<CoyoteV2Intensity>(new CoyoteV2Intensity(5), default),
+            PwmCodec.Decode(link.Writes.First().Data));
+        Assert.AreEqual(
+            new ChannelPair<CoyoteV2Intensity>(new CoyoteV2Intensity(7), new CoyoteV2Intensity(9)),
+            PwmCodec.Decode(link.Writes.Last().Data));
+        await session.StopAsync(token);
+        await session.SetChannelIntensityAsync(Channel.B, new CoyoteV2Intensity(1), token);
+        Assert.AreEqual(default, PwmCodec.Decode(link.Writes.Last().Data).A);
+    }
+
+    [TestMethod]
+    public async Task OpossumPreservesVibrationUntilStoppedAndKeepsButtonFeedbackSeparate()
+    {
+        var token = TestContext.CancellationToken;
+        var link = new MockGattConnection();
+        await using var session =
+            (OpossumSession)await DeviceSession.ConnectAsync(link, DeviceKind.Opossum, token);
+        await session.SetChannelIntensityAsync(Channel.B, new Intensity(3), token);
+        Assert.AreSequenceEqual(
+            new byte[]
+            {
+                0xB3,
+                0xFF,
+                3
+            },
+            link.Writes.Last().Data);
+        var a = new Vibration(
+            new PulseAmplitude(5),
+            new PulseAmplitude(6),
+            new PulseAmplitude(7),
+            new PulseAmplitude(8));
+        var b = new Vibration(
+            new PulseAmplitude(1),
+            new PulseAmplitude(2),
+            new PulseAmplitude(3),
+            new PulseAmplitude(4));
+        await session.VibrateChannelAsync(Channel.A, a, token);
+        await session.VibrateChannelAsync(Channel.B, b, token);
+        Assert.AreSequenceEqual(OpossumCodec.Vibrate(a, b), link.Writes.Last().Data);
+        link.Notify(0xB3, 7, 9);
+        link.Notify(Convert.FromHexString("D0070201000000000000000000000000"));
+        Assert.AreEqual(9, session.ReportedIntensity!.Value.B.Value);
+        Assert.AreEqual(258, session.LatestButtons!.Value.Buttons);
+        await session.StopAsync(token);
+        await session.VibrateChannelAsync(Channel.B, b, token);
+        Assert.AreSequenceEqual(OpossumCodec.Vibrate(default, b), link.Writes.Last().Data);
+    }
+
+    [TestMethod]
+    public async Task SensorSnapshotsSurviveMalformedPacketsAndBatteryRefresh()
+    {
+        var token = TestContext.CancellationToken;
+        var paw = new MockGattConnection();
+        await using var session =
+            (PawPrintsSession)await DeviceSession.ConnectAsync(paw, DeviceKind.PawPrints11, token);
+        paw.Notify(0x51, 1, 2, 70);
+        paw.Notify(0x5A, 3, 4, 5);
+        var snapshot = session.Snapshot;
+        paw.Notify(0xD0, 0, 1, 0, 0, 0xFF, 1, 2, 3);
+        paw.Notify(0xD0, 0);
+        Assert.IsNull(snapshot.Sensor);
+        Assert.AreEqual(-1, session.Snapshot.Sensor!.X);
+        Assert.AreEqual(4, session.Snapshot.LastActivation!.EventId);
+        Assert.AreEqual(70, session.Battery!.Value.Value);
+        Assert.AreEqual(80, (await session.RefreshBatteryAsync(token)).Value);
+        Assert.AreEqual(80, session.Battery!.Value.Value);
+        var civet = new MockGattConnection();
+        await using var pressure =
+            (CivetSession)await DeviceSession.ConnectAsync(civet, DeviceKind.Civet, token);
+        civet.Notify(Convert.FromHexString("D000000000000000FEFF00000000000000"));
+        civet.Notify(0xD0);
+        Assert.AreEqual(-0.02m, pressure.LatestReport!.Value.Pressure.Kpa);
+    }
+
+    [TestMethod]
     public async Task CivetStopsReportingOnShutdown()
     {
         var link = new MockGattConnection();

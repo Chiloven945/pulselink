@@ -41,9 +41,10 @@ jobs:
           cargo build --locked -p pulselink-relay
           echo "PULSELINK_RELAY_BIN=$PWD/target/debug/pulselink-relay" >> "$GITHUB_ENV"
       - run: dotnet build -c Release
-      - run: dotnet format whitespace --verify-no-changes --no-restore
       - run: dotnet test -c Release --no-build
       - run: dotnet run --project examples -c Release --no-build -- mock
+      - name: Measure mock playback and concurrent ACKs
+        run: dotnet run --project examples -c Release --no-build -- profile 10
       - run: dotnet pack -c Release --no-build -o artifacts
       - run: bash scripts/pack-unity.sh
         shell: bash

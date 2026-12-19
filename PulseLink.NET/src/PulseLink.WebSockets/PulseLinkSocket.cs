@@ -66,6 +66,7 @@ public sealed class PulseLinkSocket : IAsyncDisposable
     public Exception? LastError { get; private set; }
     public WebSocketCloseStatus? CloseStatus => _socket.CloseStatus;
     public Task Completion { get; }
+    public WebSocketState State => _socket.State;
 
     public IReadOnlyList<AppClient> Apps
     {
@@ -96,6 +97,14 @@ public sealed class PulseLinkSocket : IAsyncDisposable
         lock (_sync)
         {
             return new ValueTask(_disposal ??= CloseAsync());
+        }
+    }
+
+    public AppClient? FindApp(string clientId)
+    {
+        lock (_sync)
+        {
+            return _clients.GetValueOrDefault(clientId);
         }
     }
 

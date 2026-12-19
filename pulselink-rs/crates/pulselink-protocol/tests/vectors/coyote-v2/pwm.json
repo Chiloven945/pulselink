@@ -1,0 +1,94 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "channel-order",
+      "kind": "v2.intensity",
+      "input": {
+        "a": 10,
+        "b": 20
+      },
+      "expect": {
+        "hex": "145000"
+      }
+    },
+    {
+      "id": "low-high-crossing",
+      "kind": "v2.intensity",
+      "input": {
+        "a": 1,
+        "b": 2047
+      },
+      "expect": {
+        "hex": "FF0F00"
+      }
+    },
+    {
+      "id": "both-max",
+      "kind": "v2.intensity",
+      "input": {
+        "a": 2047,
+        "b": 2047
+      },
+      "expect": {
+        "hex": "FFFF3F"
+      }
+    },
+    {
+      "id": "interval-ten",
+      "kind": "v2.pulse",
+      "input": {
+        "x": 1,
+        "y": 9,
+        "z": 0
+      },
+      "expect": {
+        "hex": "210100"
+      }
+    },
+    {
+      "id": "pulse-fields",
+      "kind": "v2.pulse",
+      "input": {
+        "x": 1,
+        "y": 10,
+        "z": 3
+      },
+      "expect": {
+        "hex": "418101"
+      }
+    },
+    {
+      "id": "pulse-max",
+      "kind": "v2.pulse",
+      "input": {
+        "x": 31,
+        "y": 1023,
+        "z": 31
+      },
+      "expect": {
+        "hex": "FFFF0F"
+      }
+    },
+    {
+      "id": "short-intensity",
+      "kind": "v2.intensity.decode",
+      "input": {
+        "hex": "1450"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "long-pulse",
+      "kind": "v2.pulse.decode",
+      "input": {
+        "hex": "41810100"
+      },
+      "expect": {
+        "error": true
+      }
+    }
+  ]
+}

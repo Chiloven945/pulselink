@@ -13,11 +13,25 @@ public sealed class CoyoteV2Session : DeviceSession
         new GattAddress(0x180B, 0x1505),
         new GattAddress(0x180B, 0x1506));
 
+    private long _feedbackRevision;
+    private ChannelPair<CoyoteV2Intensity>? _intensity;
+
     internal CoyoteV2Session(IGattConnection link) : base(link, DeviceKind.CoyoteV2)
     {
     }
 
     public EventStream<ChannelPair<CoyoteV2Intensity>> IntensityChanges { get; } = new();
+
+    public ChannelPair<CoyoteV2Intensity>? Intensity
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return _intensity;
+            }
+        }
+    }
 
     protected override Task InitializeAsync(CancellationToken token)
     {
@@ -31,7 +45,13 @@ public sealed class CoyoteV2Session : DeviceSession
             Link.Require(address, GattProperties.Write | GattProperties.WriteWithoutResponse);
         return ListenAsync(
             IntensityAddress,
-            data => IntensityChanges.Publish(PwmCodec.Decode(data.Span)),
+            data =>
+            {
+                var values = PwmCodec.Decode(data.Span);
+                _feedbackRevision++;
+                _intensity = values;
+                IntensityChanges.Publish(values);
+            },
             token);
     }
 
@@ -39,7 +59,35 @@ public sealed class CoyoteV2Session : DeviceSession
         ChannelPair<CoyoteV2Intensity> values,
         CancellationToken token = default)
     {
-        return RunAsync(t => WriteAsync(IntensityAddress, PwmCodec.Encode(values), t), token);
+        return RunAsync(t => ChangeIntensityAsync(_ => values, t), token);
+    }
+
+    /// <summary>Preserves the other channel's last known wire value, using zero if unknown.</summary>
+    public Task SetChannelIntensityAsync(
+        Channel channel,
+        CoyoteV2Intensity value,
+        CancellationToken token = default)
+    {
+        return RunAsync(t => ChangeIntensityAsync(pair => pair.With(channel, value), t), token);
+    }
+
+    private async Task ChangeIntensityAsync(
+        Func<ChannelPair<CoyoteV2Intensity>, ChannelPair<CoyoteV2Intensity>> change,
+        CancellationToken token)
+    {
+        long revision;
+        ChannelPair<CoyoteV2Intensity> next;
+        lock (StateLock)
+        {
+            revision = _feedbackRevision;
+            next = change(_intensity ?? default);
+        }
+
+        await WriteAsync(IntensityAddress, PwmCodec.Encode(next), token).ConfigureAwait(false);
+        lock (StateLock)
+        {
+            if (_feedbackRevision == revision) _intensity = next;
+        }
     }
 
     public Task PulseAsync(Channel channel, PwmPulse pulse, CancellationToken token = default)
@@ -49,9 +97,19 @@ public sealed class CoyoteV2Session : DeviceSession
 
     protected override async Task ZeroAsync(CancellationToken token)
     {
+        lock (StateLock)
+        {
+            _intensity = null;
+        }
+
         await Link
             .SendAsync(IntensityAddress, PwmCodec.Encode(default), token)
             .ConfigureAwait(false);
+        lock (StateLock)
+        {
+            _intensity = default(ChannelPair<CoyoteV2Intensity>);
+        }
+
         await Link.SendAsync(Pulses.A, new byte[3], token).ConfigureAwait(false);
         await Link.SendAsync(Pulses.B, new byte[3], token).ConfigureAwait(false);
     }
@@ -64,15 +122,36 @@ public sealed class CoyoteV2Session : DeviceSession
 
 public sealed class CivetSession : DeviceSession
 {
+    private PressureReport? _latestReport;
+
     internal CivetSession(IGattConnection link) : base(link, DeviceKind.Civet)
     {
+    }
+
+    public PressureReport? LatestReport
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return _latestReport;
+            }
+        }
     }
 
     public EventStream<PressureReport> Reports { get; } = new();
 
     protected override Task InitializeAsync(CancellationToken token)
     {
-        return ListenAsync(Notify, data => Reports.Publish(CivetCodec.Decode(data.Span)), token);
+        return ListenAsync(
+            Notify,
+            data =>
+            {
+                var report = CivetCodec.Decode(data.Span);
+                _latestReport = report;
+                Reports.Publish(report);
+            },
+            token);
     }
 
     public Task ReportAsync(bool enabled, byte color = 0, CancellationToken token = default)
@@ -99,11 +178,23 @@ public sealed class CivetSession : DeviceSession
     }
 }
 
+public sealed record PawPrintsSnapshot(
+    PawPrintsMessage.Info? Info = null,
+    PawPrintsMessage.Sensor? Sensor = null,
+    PawPrintsMessage.Activated? LastActivation = null,
+    PawPrintsMessage.Deactivated? LastDeactivation = null,
+    PawPrintsMessage.ParameterChanged? LastParameter = null,
+    PawPrintsMessage.Angles? Angles = null);
+
 public sealed class PawPrintsSession : DeviceSession
 {
+    private volatile PawPrintsSnapshot _snapshot = new();
+
     internal PawPrintsSession(IGattConnection link, DeviceKind kind) : base(link, kind)
     {
     }
+
+    public PawPrintsSnapshot Snapshot => _snapshot;
 
     public EventStream<PawPrintsMessage> Messages { get; } = new();
 
@@ -115,6 +206,34 @@ public sealed class PawPrintsSession : DeviceSession
                 data =>
                 {
                     var message = PawPrintsMessage.Decode(data.Span);
+                    _snapshot = message switch
+                    {
+                        PawPrintsMessage.Info value => _snapshot with
+                        {
+                            Info = value
+                        },
+                        PawPrintsMessage.Sensor value => _snapshot with
+                        {
+                            Sensor = value
+                        },
+                        PawPrintsMessage.Activated value => _snapshot with
+                        {
+                            LastActivation = value
+                        },
+                        PawPrintsMessage.Deactivated value => _snapshot with
+                        {
+                            LastDeactivation = value
+                        },
+                        PawPrintsMessage.ParameterChanged value => _snapshot with
+                        {
+                            LastParameter = value
+                        },
+                        PawPrintsMessage.Angles value => _snapshot with
+                        {
+                            Angles = value
+                        },
+                        _ => _snapshot
+                    };
                     if (message is PawPrintsMessage.Info info) Battery = info.Battery;
                     Messages.Publish(message);
                 },
@@ -164,8 +283,34 @@ public sealed class PawPrintsSession : DeviceSession
 
 public sealed class OpossumSession : DeviceSession
 {
+    private ButtonReport? _latestButtons;
+    private ChannelPair<Intensity>? _reportedIntensity;
+    private ChannelPair<Vibration> _vibration;
+
     internal OpossumSession(IGattConnection link) : base(link, DeviceKind.Opossum)
     {
+    }
+
+    public ButtonReport? LatestButtons
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return _latestButtons;
+            }
+        }
+    }
+
+    public ChannelPair<Intensity>? ReportedIntensity
+    {
+        get
+        {
+            lock (StateLock)
+            {
+                return _reportedIntensity;
+            }
+        }
     }
 
     public EventStream<ButtonReport> Buttons { get; } = new();
@@ -178,8 +323,17 @@ public sealed class OpossumSession : DeviceSession
             data =>
             {
                 if (data.Span is [0xB3, ..])
-                    IntensityChanges.Publish(OpossumCodec.DecodeIntensity(data.Span));
-                else Buttons.Publish(OpossumCodec.DecodeButtons(data.Span));
+                {
+                    var values = OpossumCodec.DecodeIntensity(data.Span);
+                    _reportedIntensity = values;
+                    IntensityChanges.Publish(values);
+                }
+                else
+                {
+                    var report = OpossumCodec.DecodeButtons(data.Span);
+                    _latestButtons = report;
+                    Buttons.Publish(report);
+                }
             },
             token);
     }
@@ -194,9 +348,33 @@ public sealed class OpossumSession : DeviceSession
         return SendAsync(OpossumCodec.SetIntensity(a, b), token);
     }
 
+    public Task SetChannelIntensityAsync(
+        Channel channel,
+        Intensity value,
+        CancellationToken token = default)
+    {
+        var pair = default(ChannelPair<Intensity?>).With(channel, value);
+        return SetIntensityAsync(pair.A, pair.B, token);
+    }
+
     public Task VibrateAsync(Vibration a, Vibration b, CancellationToken token = default)
     {
-        return SendAsync(OpossumCodec.Vibrate(a, b), token);
+        return RunAsync(t => WriteVibrationAsync(new ChannelPair<Vibration>(a, b), t), token);
+    }
+
+    public Task VibrateChannelAsync(
+        Channel channel,
+        Vibration vibration,
+        CancellationToken token = default)
+    {
+        return RunAsync(t => WriteVibrationAsync(_vibration.With(channel, vibration), t), token);
+    }
+
+    private async Task WriteVibrationAsync(ChannelPair<Vibration> values, CancellationToken token)
+    {
+        await WriteAsync(Command, OpossumCodec.Vibrate(values.A, values.B), token)
+            .ConfigureAwait(false);
+        _vibration = values;
     }
 
     public Task PlayAsync(
@@ -222,6 +400,7 @@ public sealed class OpossumSession : DeviceSession
                 }
                 finally
                 {
+                    _vibration = default;
                     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                     await Link
                         .SendAsync(Command, OpossumCodec.Vibrate(default, default), timeout.Token)
@@ -241,6 +420,7 @@ public sealed class OpossumSession : DeviceSession
 
     protected override async Task ZeroAsync(CancellationToken token)
     {
+        _vibration = default;
         try
         {
             await Link

@@ -37,6 +37,22 @@ public readonly record struct ChannelPair<T>(T A, T B)
             Channel.B => B,
             _ => throw new ArgumentOutOfRangeException(nameof(channel))
         };
+
+    public ChannelPair<T> With(Channel channel, T value)
+    {
+        return channel switch
+        {
+            Channel.A => this with
+            {
+                A = value
+            },
+            Channel.B => this with
+            {
+                B = value
+            },
+            _ => throw new ArgumentOutOfRangeException(nameof(channel))
+        };
+    }
 }
 
 public readonly record struct Intensity
@@ -118,6 +134,15 @@ public readonly record struct PulseInterval
     }
 
     public int Milliseconds => _offset + 10;
+    public double Hertz => 1000d / Milliseconds;
+
+    public static PulseInterval FromHz(double hertz)
+    {
+        var milliseconds = Math.Round(1000d / hertz, MidpointRounding.AwayFromZero);
+        return milliseconds is not (>= 10 and <= 1000)
+            ? throw new ArgumentOutOfRangeException(nameof(hertz))
+            : new PulseInterval((int)milliseconds);
+    }
 }
 
 public readonly record struct Pressure(short CentiKpa)

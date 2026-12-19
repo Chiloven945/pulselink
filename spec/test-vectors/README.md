@@ -1,14 +1,14 @@
 # Test vectors
 
-Canonical JSON vectors shared by `pulselink-rs` and `pulselink4j`.
+Canonical JSON vectors for PulseLink implementations.
 
-| Directory                        | Status                               |
-|----------------------------------|--------------------------------------|
-| [`coyote-v3/`](coyote-v3/)       | implemented                          |
-| [`websocket-v4/`](websocket-v4/) | implemented                          |
-| [`coyote-v2/`](coyote-v2/)       | placeholder; add with implementation |
-| [`civet/`](civet/)               | placeholder; add with implementation |
-| [`opossum/`](opossum/)           | placeholder; add with implementation |
-| [`paw-prints/`](paw-prints/)     | placeholder; add with implementation |
+| Directory                        | Status      |
+|----------------------------------|-------------|
+| [`coyote-v3/`](coyote-v3/)       | implemented |
+| [`websocket-v4/`](websocket-v4/) | implemented |
+| [`coyote-v2/`](coyote-v2/)       | implemented |
+| [`civet/`](civet/)               | implemented |
+| [`opossum/`](opossum/)           | implemented |
+| [`paw-prints/`](paw-prints/)     | implemented |
 
-Schema and synchronization rules are in [`../README.md`](../README.md).
+See `spec/README.md` for schema and synchronization rules.

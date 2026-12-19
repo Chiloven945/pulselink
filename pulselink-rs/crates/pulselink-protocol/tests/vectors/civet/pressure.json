@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "start",
+      "kind": "civet.report",
+      "input": {
+        "enabled": true,
+        "color": 1
+      },
+      "expect": {
+        "hex": "5001D00000000000000000000000000000"
+      }
+    },
+    {
+      "id": "stop",
+      "kind": "civet.report",
+      "input": {
+        "enabled": false,
+        "color": 1
+      },
+      "expect": {
+        "hex": "5001000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "positive",
+      "kind": "civet.pressure",
+      "input": {
+        "hex": "D003000000000000160300000000000000"
+      },
+      "expect": {
+        "color": 3,
+        "centi_kpa": 790
+      }
+    },
+    {
+      "id": "negative",
+      "kind": "civet.pressure",
+      "input": {
+        "hex": "D000000000000000FEFF00000000000000"
+      },
+      "expect": {
+        "color": 0,
+        "centi_kpa": -2
+      }
+    },
+    {
+      "id": "minimum",
+      "kind": "civet.pressure",
+      "input": {
+        "hex": "D000000000000000008000000000000000"
+      },
+      "expect": {
+        "color": 0,
+        "centi_kpa": -32768
+      }
+    },
+    {
+      "id": "maximum",
+      "kind": "civet.pressure",
+      "input": {
+        "hex": "D000000000000000FF7F00000000000000"
+      },
+      "expect": {
+        "color": 0,
+        "centi_kpa": 32767
+      }
+    },
+    {
+      "id": "short",
+      "kind": "civet.pressure",
+      "input": {
+        "hex": "D0000000000000000080"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "wrong-command",
+      "kind": "civet.pressure",
+      "input": {
+        "hex": "5000000000000000008000000000000000"
+      },
+      "expect": {
+        "error": true
+      }
+    }
+  ]
+}

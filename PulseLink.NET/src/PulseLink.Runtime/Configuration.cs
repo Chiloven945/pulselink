@@ -87,7 +87,29 @@ public sealed record CoyoteV3State(
     BfCommand? AppliedSettings = null,
     bool Playing = false,
     int? PendingSequence = null,
-    Exception? LastError = null);
+    Exception? LastError = null)
+{
+    public B1Response? LastResponse { get; init; }
+}
+
+public abstract record CoyoteV3Event
+{
+    public sealed record Reconnecting(int Attempt, TimeSpan Delay) : CoyoteV3Event;
+
+    public sealed record Reconnected : CoyoteV3Event;
+
+    public sealed record ReconnectFailed(int Attempts, Exception Error) : CoyoteV3Event;
+
+    public sealed record PlaybackStarted(long Id) : CoyoteV3Event;
+
+    public sealed record PlaybackFinished(long Id, PlaybackEndReason Reason) : CoyoteV3Event;
+
+    public sealed record SchedulerLag(long Id, TimeSpan Delay) : CoyoteV3Event;
+
+    public sealed record AckTimeout(int Sequence) : CoyoteV3Event;
+
+    public sealed record SequenceMismatch(int Expected, int Received) : CoyoteV3Event;
+}
 
 public interface IPlaybackClock
 {

@@ -17,6 +17,15 @@ public sealed record ScanFilter(string? NamePrefix = null, Guid? Service = null)
     }
 }
 
+/// <summary>
+/// Optional live discovery. Throw NotSupportedException when the radio only supports
+/// batch scans.
+/// </summary>
+public interface IAdvertisementSource
+{
+    IAsyncEnumerable<Advertisement> WatchAdvertisementsAsync(CancellationToken token);
+}
+
 public interface IBluetoothCentral : IAsyncDisposable
 {
     Task<IReadOnlyList<Advertisement>> ScanAsync(
@@ -94,7 +103,8 @@ public static class GattExtensions
         {
             token.ThrowIfCancellationRequested();
             link.Require(address, GattProperties.Write | GattProperties.WriteWithoutResponse);
-            var withResponse = (link.Properties(address) & GattProperties.WriteWithoutResponse) == 0;
+            var withResponse =
+                (link.Properties(address) & GattProperties.WriteWithoutResponse) == 0;
             return link.WriteAsync(address, data, withResponse, token);
         }
     }

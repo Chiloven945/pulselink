@@ -6,8 +6,8 @@ and Windows (`net10.0-windows10.0.19041.0`). Unity uses the .NET Standard DLLs.
 
 ## Build and verify
 
-From `PulseLink.NET/` with the .NET 10 SDK. Packaging also requires Bash, jq, tar and either
-sha256sum or shasum. On Windows, use Git Bash.
+From `PulseLink.NET/` with the .NET 10 SDK. Packaging also requires Bash, jq, tar, unzip, cmp and
+either sha256sum or shasum. On Windows, use Git Bash.
 
 ```sh
 dotnet build -c Release

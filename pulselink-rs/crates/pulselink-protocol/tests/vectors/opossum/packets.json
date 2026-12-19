@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "opposite-ramps",
+      "kind": "opossum.vibrate",
+      "input": {
+        "a": [
+          0,
+          25,
+          50,
+          100
+        ],
+        "b": [
+          100,
+          50,
+          25,
+          0
+        ]
+      },
+      "expect": {
+        "hex": "B000000000000000001932640000000064321900"
+      }
+    },
+    {
+      "id": "silence",
+      "kind": "opossum.vibrate",
+      "input": {
+        "a": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "b": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "expect": {
+        "hex": "B000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "display",
+      "kind": "opossum.display",
+      "input": {
+        "a": 10,
+        "b": 20
+      },
+      "expect": {
+        "hex": "B2FFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF08090A14"
+      }
+    },
+    {
+      "id": "display-limits",
+      "kind": "opossum.display",
+      "input": {
+        "a": 0,
+        "b": 200
+      },
+      "expect": {
+        "hex": "B2FFFF00FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF080900C8"
+      }
+    },
+    {
+      "id": "buttons",
+      "kind": "opossum.buttons",
+      "input": {
+        "hex": "D0070201000000000000000000000000"
+      },
+      "expect": {
+        "sequence": 7,
+        "buttons": 258
+      }
+    },
+    {
+      "id": "short-buttons",
+      "kind": "opossum.buttons",
+      "input": {
+        "hex": "D0070201"
+      },
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "limits",
+      "kind": "opossum.intensity",
+      "input": {
+        "hex": "B300C8"
+      },
+      "expect": {
+        "a": 0,
+        "b": 200
+      }
+    },
+    {
+      "id": "invalid-intensity",
+      "kind": "opossum.intensity",
+      "input": {
+        "hex": "B300C9"
+      },
+      "expect": {
+        "error": true
+      }
+    }
+  ]
+}

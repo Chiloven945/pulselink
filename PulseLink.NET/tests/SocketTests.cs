@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
+using PulseLink.Protocol.Coyote.V2;
 using PulseLink.WebSockets;
 using PulseLink.WebSockets.Protocol;
 
@@ -100,6 +101,219 @@ public sealed class SocketTests
     }
 
     [TestMethod]
+    [DataRow("COYOTE_020", 3)]
+    [DataRow("COYOTE_030", 8)]
+    [DataRow("BMTR_1", 8)]
+    public async Task PulseWireFormatsAndSlotReuse(string type, int width)
+    {
+        var token = TestContext.CancellationToken;
+        await WithRelay(async (relay, controller) =>
+        {
+            var app = await controller.WaitForAppAsync(token);
+            var slot = new JObject
+            {
+                ["slotId"] = "s",
+                ["name"] = "demo",
+                ["type"] = type
+            };
+            var fetch = app.GetDevicesAsync(token);
+            await Reply(
+                relay,
+                "one",
+                (await Read(relay))["data"]!,
+                new JObject
+                {
+                    ["devices"] = new JArray(slot)
+                });
+            var device = (await fetch).Single();
+            byte[] frame = [.. Enumerable.Range(0, width).Select(i => (byte)(255 - i))];
+            foreach (var encoding in Enum.GetValues<PulseFrameEncoding>())
+            {
+                var options = new OperationOptions
+                {
+                    FrameEncoding = encoding
+                };
+                Assert.ThrowsExactly<ProtocolException>(() =>
+                    device.AppendPulseAsync(
+                        Channel.A,
+                        [frame, new byte[width - 1]],
+                        options,
+                        token));
+                var operation = await device.AppendPulseAsync(Channel.A, [frame], options, token);
+                var request = (await Read(relay))["data"]!;
+                Assert.AreEqual(operation.RequestId, (string?)request["reqId"]);
+                var sent = request["data"]!["v"]![0]!;
+                if (encoding == PulseFrameEncoding.Hexadecimal)
+                    Assert.AreEqual(Convert.ToHexString(frame), (string?)sent);
+                else
+                    Assert.AreSequenceEqual(frame, [.. sent.Values<byte>()]);
+                await Reply(
+                    relay,
+                    "one",
+                    request,
+                    JObject.Parse("""{"type":0,"reason":"completed"}"""));
+                await operation.Completion;
+            }
+
+            await Message(
+                relay,
+                "one",
+                JObject.Parse("""{"t":"ev","ev":"devices.patch","removed":["s"]}"""));
+            await Message(
+                relay,
+                "one",
+                new JObject
+                {
+                    ["t"] = "ev",
+                    ["ev"] = "devices.patch",
+                    ["added"] = new JArray(slot)
+                });
+            var ping = app.PingAsync(token);
+            await Reply(relay, "one", (await Read(relay))["data"]!, new JObject());
+            await ping;
+            Assert.AreNotSame(device, app.GetDevice("s"));
+            await Assert.ThrowsAsync<RemoteDeviceUnavailableException>(() =>
+                device.ClearAsync(token: token));
+        });
+    }
+
+    [TestMethod]
+    public async Task LateResponseCannotCompleteANewRequestAndDisconnectFailsPendingCalls()
+    {
+        var token = TestContext.CancellationToken;
+        await WithRelay(
+            async (relay, controller) =>
+            {
+                var app = await controller.WaitForAppAsync(token);
+                var expired = app.PingAsync(token);
+                var old = (await Read(relay))["data"]!;
+                await Assert.ThrowsAsync<TimeoutException>(() => expired);
+                var current = app.PingAsync(token);
+                await Read(relay);
+                await Reply(relay, "one", old, new JObject());
+                await Send(relay, """{"type":"client_disconnected","clientId":"one"}""");
+                await Assert.ThrowsAsync<AppDisconnectedException>(() => current);
+            },
+            500);
+    }
+
+    [TestMethod]
+    public async Task VersionedSnapshotsPreserveServerOrderingAndIsolateMutableProps()
+    {
+        var token = TestContext.CancellationToken;
+        await WithRelay(async (relay, socket) =>
+        {
+            var app = await socket.WaitForAppAsync(token);
+            Assert.AreSame(app, socket.FindApp("one"));
+            var ping = app.PingTimestampAsync(token);
+            await Reply(relay, "one", (await Read(relay))["data"]!, "1723145678901");
+            Assert.AreEqual(1723145678901L, await ping);
+            var fetch = app.GetDevicesAsync(token);
+            await Reply(
+                relay,
+                "one",
+                (await Read(relay))["data"]!,
+                JObject.Parse(
+                    """
+                    {"devices":[
+                      {"id":12,"slotId":"x","type":"COYOTE_030","name":"A","props":{"battery":80},
+                       "slotState":{"channelA":{"comfortLimit":{"max":12}}}},
+                      {"slotId":"y","type":"OVC_1","name":"B","props":{"pressure":-1.25}}
+                    ]}
+                    """));
+            var device = (await fetch)[0];
+            var original = (CoyoteSnapshot)device.Snapshot;
+            Assert.AreEqual(12u, original.Id);
+            Assert.AreEqual(DeviceKind.CoyoteV3, original.Kind);
+            original.ComfortLimits.A!["max"] = 100;
+            original.Props["battery"] = 0;
+            Assert.AreEqual(12, (int)original.ComfortLimits.A!["max"]!);
+            Assert.AreEqual(80, original.Battery!.Value);
+            Assert.AreEqual(-1.25d, ((CivetSnapshot)app.GetSnapshot("y")!).Pressure);
+            var invalid = app.GetDevicesAsync(token);
+            await Reply(
+                relay,
+                "one",
+                (await Read(relay))["data"]!,
+                JObject.Parse("""{"devices":[{}]}"""));
+            await Assert.ThrowsAsync<ProtocolException>(() => invalid);
+            Assert.AreSame(original, app.GetSnapshot("x"));
+            await using var updates =
+                device.UpdatesAsync(token).GetAsyncEnumerator(TestContext.CancellationToken);
+            var updated = updates.MoveNextAsync();
+            await Message(
+                relay,
+                "one",
+                JObject.Parse(
+                    """
+                    {"t":"ev","ev":"devices.snapshot","devices":[
+                      {"slotId":"y","type":"OVC_1","name":"B"},
+                      {"slotId":"x","type":"COYOTE_030","name":"A","props":{"battery":76}}
+                    ]}
+                    """));
+            Assert.IsTrue(await updated);
+            Assert.IsGreaterThan(original.Revision, updates.Current.Revision);
+            Assert.AreEqual(76, updates.Current.Battery!.Value);
+            Assert.AreEqual("y", app.Snapshots[0].SlotId);
+            var removed = updates.MoveNextAsync();
+            await Message(
+                relay,
+                "one",
+                JObject.Parse(
+                    """
+                    {"t":"ev","ev":"devices.patch","removed":["x"]}
+                    """));
+            Assert.IsFalse(await removed);
+            Assert.IsNull(app.GetSnapshot("x"));
+        });
+    }
+
+    [TestMethod]
+    public async Task TypedPulseOperationsUseTheLocalWireCodecs()
+    {
+        var token = TestContext.CancellationToken;
+        await WithRelay(async (relay, socket) =>
+        {
+            var app = await socket.WaitForAppAsync(token);
+            var fetch = app.GetDevicesAsync(token);
+            await Reply(
+                relay,
+                "one",
+                (await Read(relay))["data"]!,
+                JObject.Parse(
+                    """
+                    {"devices":[{"slotId":"2","type":"COYOTE_020","name":"V2"},
+                                {"slotId":"3","type":"COYOTE_030","name":"V3"}]}
+                    """));
+            var devices = await fetch;
+            Assert.ThrowsExactly<NotSupportedException>(() =>
+                devices[1].AppendPwmAsync(Channel.A, [default], token: token));
+            var pwm = await devices[0]
+                .AppendPwmAsync(Channel.A, [new PwmPulse(1, 10, 3)], token: token);
+            var first = (await Read(relay))["data"]!;
+            Assert.AreEqual("418101", (string?)first["data"]!["v"]![0]);
+            var wave = WaveformFrame.Repeat(
+                new PulseSample(PulseInterval.FromHz(10), new PulseAmplitude(5)));
+            var pulse =
+                await devices[1].AppendWaveformsAsync(Channel.B, [wave, default], token: token);
+            var second = (await Read(relay))["data"]!;
+            Assert.AreEqual("6464646405050505", (string?)second["data"]!["v"]![0]);
+            Assert.AreEqual("0000000000000065", (string?)second["data"]!["v"]![1]);
+            foreach (var request in new[]
+                     {
+                         second,
+                         first
+                     })
+                await Reply(
+                    relay,
+                    "one",
+                    request,
+                    JObject.Parse("""{"type":0,"reason":"completed"}"""));
+            await Task.WhenAll(pwm.Completion, pulse.Completion);
+        });
+    }
+
+    [TestMethod]
     public async Task PatchesAndCompletionAreRoutedBySlotAndRequest()
     {
         await WithRelay(async (relay, controller) =>
@@ -144,6 +358,7 @@ public sealed class SocketTests
                 token: TestContext.CancellationToken);
             var op = (await Read(relay))["data"]!;
             Assert.AreEqual(3, (int)op["data"]!["ver"]!);
+            Assert.AreEqual("0000000000000000", (string?)op["data"]!["v"]![0]);
             Assert.IsFalse(operation.Completion.IsCompleted);
             var clear = device.ClearAsync(Channel.B, TestContext.CancellationToken);
             var clearRequest = await Read(relay);
